@@ -6,7 +6,9 @@ makes the four inputs in a fresh temporary directory. See the
 [M1 findings](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m1-results)
 for the tag conflicts, salvage case and tool versions.
 
-Run from Tagform with Frontload beside it, FFmpeg, ffprobe and ExifTool on PATH.
+The build and Rust suite need only the Tagform checkout. For this replay
+also check out Frontload at the revision pinned in `Cargo.toml` beside
+Tagform and put FFmpeg, ffprobe and ExifTool on PATH.
 Use `--frontload DIR` for another checkout or `--binary PATH` for another build.
 
 ```sh
@@ -37,19 +39,19 @@ and via the Matroska writer for MKV. Terminal icons depend on installed fonts.
 Keep the JSON fixtures independent of the implementation under test. Review
 and explain any changes before replacing them.
 
-The M3 reader comparison runs with `cargo test snapshots_match_the_original_readers`.
-It checks the original container and XMP maps, every resolved field and every
-dispute on mdta with conflicting XMP, iTunes MP4, MOV user data, a movie
-header timestamp and Matroska with duplicate spellings. Run the full replay
-above to compare the form, mixed selection and preview and inspect the
-additional `partial.png` capture.
+The original M3 reader comparisons passed before M7 removed the duplicate
+readers. Run `cargo test --locked snapshots_preserve_movie_and_matroska_inputs`
+for independent ffprobe checks of mdta, iTunes MP4, MOV and a header date,
+plus explicit assertions on XMP lists, title conflicts and Matroska aliases.
+The replay checks the resolved reports. Inspect `partial.png` for the
+read-only warning.
 
 The M4 replay also checks both Matroska padding preferences. On the salvaged
 target, padding requires a copy while `--no-faststart` fits the same tags
 in place. Temporary pending journals on each container must survive a
 refused dry run byte for byte.
 
-The movie preview test compares 32 choices across four files, four edits
+The movie preview test checks 32 recorded choices across four files, four edits
 and both faststart settings. The replay also creates a movie with two
 `quality` keys on a disposable copy. It must open read only and refuse
 edits. Inspect `ambiguous.png` and `plan-off.png` alongside the M1 captures.

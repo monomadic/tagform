@@ -37,8 +37,8 @@ wrong:
   Photos. A remux cannot carry them. `tagform`'s native container rewrite can.
 - **An `.mkv` is not an MP4 with another name.** Its tags are named elements,
   its title is not a tag at all, and readers disagree about duplicates.
-  `tagform` edits them through [fastmkv](https://github.com/monomadic/fastmkv),
-  which changes the tags and leaves every byte of the media where it was.
+  `tagform` edits them through Frontload's Matroska writer, which
+  preserves the media packets when moving tags.
 - **Batch tagging is what you actually do.** Open twenty clips from one show
   and `tagform` behaves like an mp3 tagger: agreed values show once, differing
   values say so, and one key fills, merges or overwrites a field across the lot.
@@ -49,21 +49,21 @@ You need `ffmpeg`, `ffprobe` and `exiftool` on your `PATH`, and a Rust
 toolchain.
 
 Cargo fetches the pinned [Frontload](https://github.com/monomadic/frontload)
-revision for the metadata profile. The current Matroska backend still uses
-[fastmkv](https://github.com/monomadic/fastmkv) by path, so check it out beside Tagform.
+revision, including its MP4 and Matroska writers. A single checkout suffices.
 
 ```bash
-git clone https://github.com/monomadic/fastmkv
 git clone https://github.com/monomadic/tagform
 cd tagform
-cargo build --release   # binary at target/release/tagform
+cargo build --release --locked
+mkdir -p ~/.local/bin/assets
+cp target/release/tagform ~/.local/bin/
+cp assets/tagform.exiftool.cfg ~/.local/bin/assets/
 ```
 
-`cargo install --git` does not work for now, for the same reason.
-
-`assets/tagform.exiftool.cfg` is a required runtime asset: without it exiftool
-refuses to write this library's custom `Keys:` tags. Keep it next to the binary
-or where the source tree left it.
+Keep **`assets/tagform.exiftool.cfg`** under the directory containing the
+installed binary. ExifTool needs it to write custom `Keys:` tags. A build
+run from the checkout can use the source copy. Cargo alone installs only
+the executable.
 
 Optional: `yt-dlp` backs the `i u` import, and `rename-video` backs the `r`
 rename. Nothing else needs them. With MKVToolNix installed, `cargo test` also
@@ -397,7 +397,7 @@ attributes. It has no rollback if ExifTool fails mid-write.
 ## Matroska
 
 `.mkv` files are recognised by their contents, not their extension, and are
-read and written through [fastmkv](https://github.com/monomadic/fastmkv).
+read and written through [Frontload’s fastmkv](https://github.com/monomadic/frontload/tree/main/crates/fastmkv).
 The form is the same; four things differ underneath. Each was measured
 against ffprobe, mpv, mediainfo and VLC ([DESIGN.md](DESIGN.md) §9.6).
 
@@ -463,19 +463,21 @@ Not built yet: composing the two filename grammars in-process (parsing them is
 `i f`), the rest of seeding, headless `--set`/`--apply`, and a config file.
 [DESIGN.md](DESIGN.md) §16 says what is next and why.
 
-The CLI is five options: `--print-json`, `--print-schema`, `--no-thumbnail`,
-`--theme=NAME`, `--help`. Everything else is a key inside the form.
+Use `--help` for the form options and the headless `diff`, `restore`, `clone`
+and `convert` commands.
 
 ## Development
 
 ```bash
-cargo test                        # unit tests, plus a write-path suite on generated containers
+cargo test --locked               # unit tests, plus a write-path suite on generated containers
 cargo run -- FILE...              # the form
 cargo run -- --print-json FILE... # the model as JSON — the fastest way to inspect a file
 ```
 
 `cargo test` needs `ffmpeg` and `exiftool` on `PATH`; it generates its own
-fixtures in a temp directory. The screenshots above are regenerated with
+fixtures in a temp directory. The [metadata replay](tests/metadata/README.md)
+uses a separate Frontload checkout to generate its comparison files.
+The screenshots above are regenerated with
 [docs/screenshots/capture.sh](docs/screenshots/capture.sh), which drives the
 binary through a pseudo-terminal.
 

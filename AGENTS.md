@@ -3,9 +3,11 @@
 Guidance for coding agents working on `tagform`. `CLAUDE.md` is a symlink to
 this file.
 
-`tagform` is a Rust TUI that edits metadata on MP4/MOV files by shelling out to
-`ffmpeg`/`ffprobe` and `exiftool`, and on Matroska files through the `fastmkv`
-crate, a path dependency at `../fastmkv`. ~4,700 lines across 16 source files.
+`tagform` is a Rust TUI for MP4/MOV and Matroska. Cargo fetches the pinned
+Frontload revision, including both container writers. The storage profile
+lives in `frontload::metadata::tagform`. Tagform supplies the form, CLI,
+ExifTool and FFmpeg commands. Only the optional comparison replay in
+`tests/metadata/README.md` needs a separate Frontload checkout.
 
 ## Read this before reading anything else
 
@@ -60,6 +62,7 @@ Use the map below instead of searching the tree.
 
 ```
 src/main.rs         CLI, --print-json / --print-schema, exit codes
+src/diff.rs         raw metadata comparison and Matroska group restoration
 src/clone.rs        `tagform clone SRC DST...`: headless, stages the source's
                     values on each target and runs the ordinary plan/write
 src/convert.rs      `tagform convert FILE...`: headless, an MP4 or MOV as a
@@ -71,16 +74,14 @@ src/geocode.rs      MapKit place lookup via assets/geocode.swift: committing
                     Coordinates from the hit
 src/thumb.rs        thumbnail extraction, cache, ratatui-image
 src/model/
-  schema.rs         FIELDS table — field → mdta/read/xmp/ilst keys. Start here.
+  schema.rs         FIELDS pairs Frontload storage definitions with controls.
                     `--print-schema` emits it as JSON; no document copies it.
   value.rs          Value, Agg (the Same/Mixed aggregation across files)
 src/tags/
-  probe.rs          ffprobe + exiftool → FileTags
+  probe.rs          Frontload snapshot and ffprobe/ExifTool providers → FileTags
   atoms.rs          atom-chain parse, faststart/Layout detection
   plan.rs           what to write and which backend writes it.
-  native.rs         the native container rewrite: mdta keys/ilst, no ffmpeg
-  mkv.rs            Matroska, over fastmkv: key names, the title rule, and
-                    the choice between updating in place and re-seating
+  mkv.rs            EBML detection and Matroska placement messages
   fixtures.rs       test-only: the write-path suite, on containers ffmpeg
                     generates at test time (§14). Needs ffmpeg + exiftool.
   write.rs          executes a plan. The remux, the verify, the rename.
@@ -137,7 +138,7 @@ debugging. Changing code that violates one is a regression, not a refactor.
    preference — never from a flag. (DESIGN's `--writer ffmpeg` / `--force`
    escape hatch is designed but not implemented; `main.rs` accepts only
    `--print-json`, `--print-schema`, `--theme`, `--no-thumbnail`, `--help`,
-   and the `clone` and `convert` subcommands, which have no backend flag
+   and `diff`, `restore`, `clone` and `convert`, which have no backend flag
    either.)
 3. **The original is never modified until a verified replacement exists.**
    `write.rs` remuxes to a sibling temp, proves duration, tags and layout, and
@@ -153,7 +154,7 @@ debugging. Changing code that violates one is a regression, not a refactor.
 6. **`assets/tagform.exiftool.cfg` is a required runtime asset.** Without it
    exiftool refuses to write the custom `Keys:` tags. A key missing from
    `EXIFTOOL_KEY_NAMES` in `plan.rs` cannot be updated in place and forces a
-   full remux.
+   container rewrite.
 7. **Colours are guarded by a test.** `theme.rs` fails below 3:1 WCAG contrast
    and requires custom-key labels to differ in *hue*, not brightness. Both
    guards exist because both mistakes were already made.

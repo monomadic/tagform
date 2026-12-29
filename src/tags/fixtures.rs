@@ -18,6 +18,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use frontload::mkv::edit as mkv_edit;
+use frontload::mp4::tags as movie_tags;
+
 use crate::model::schema::field_by_id;
 use crate::model::value::Value;
 use crate::tags::atoms;
@@ -579,7 +582,7 @@ fn a_fragmented_file_is_declined_by_the_native_writer() {
         ],
     );
     assert!(
-        crate::tags::native::survey(&f).unwrap().is_none(),
+        movie_tags::survey(&f).unwrap().is_none(),
         "a fragmented file must be declined"
     );
 
@@ -884,7 +887,7 @@ fn a_matroska_file_is_read_and_written() {
     );
 
     // Padded by the first write, so the second costs nothing and moves nothing.
-    let mkv = fastmkv::open(&f).unwrap();
+    let mkv = mkv_edit::open(&f).unwrap();
     assert!(mkv.seating().front);
     assert!(mkv.seating().tags_padding > 1024);
     let size = std::fs::metadata(&f).unwrap().len();
@@ -903,7 +906,7 @@ fn a_matroska_file_is_read_and_written() {
 fn a_matroska_title_is_written_once() {
     let dir = workspace("mkv-title");
     let f = matroska(&dir, "t.mkv");
-    let mut mkv = fastmkv::open(&f).unwrap();
+    let mut mkv = mkv_edit::open(&f).unwrap();
     mkv.set("Title", "a tag, and a stale one").unwrap();
     mkv.plan().unwrap().apply().unwrap();
 
@@ -913,7 +916,7 @@ fn a_matroska_title_is_written_once() {
 
     let (_, r) = write_it(&f, &staged(&[("title", "The one title")]), false);
     r.expect("the write");
-    let mkv = fastmkv::open(&f).unwrap();
+    let mkv = mkv_edit::open(&f).unwrap();
     assert_eq!(mkv.title().as_deref(), Some("The one title"));
     assert!(mkv.global().all(|(n, _)| !n.eq_ignore_ascii_case("title")));
 
@@ -923,13 +926,28 @@ fn a_matroska_title_is_written_once() {
     assert!(text(&probe::probe(&f).unwrap(), "title").is_none());
 }
 
+/// A global title is still readable if the segment has no usable title.
+#[test]
+fn matroska_title_falls_back_to_the_global_tag() {
+    let dir = workspace("mkv-title-fallback");
+    for (name, title) in [("absent.mkv", None), ("empty.mkv", Some(""))] {
+        let path = matroska(&dir, name);
+        let mut edit = mkv_edit::open(&path).unwrap();
+        edit.set_title(title).unwrap();
+        edit.set("TITLE", "Fallback").unwrap();
+        edit.plan().unwrap().apply().unwrap();
+        let file = probe::probe(&path).unwrap();
+        assert_eq!(text(&file, "title").as_deref(), Some("Fallback"));
+    }
+}
+
 /// Spellings that differ only in case are one key: the last is shown, and
 /// a write leaves one.
 #[test]
 fn matroska_spellings_of_one_key_are_collapsed() {
     let dir = workspace("mkv-case");
     let f = matroska(&dir, "c.mkv");
-    let mut mkv = fastmkv::open(&f).unwrap();
+    let mut mkv = mkv_edit::open(&f).unwrap();
     mkv.set("Genre", "first").unwrap();
     mkv.set("genre", "last").unwrap();
     mkv.plan().unwrap().apply().unwrap();
@@ -940,7 +958,7 @@ fn matroska_spellings_of_one_key_are_collapsed() {
 
     let (_, r) = write_it(&f, &staged(&[("genre", "only")]), false);
     r.expect("the write");
-    let mkv = fastmkv::open(&f).unwrap();
+    let mkv = mkv_edit::open(&f).unwrap();
     let genres: Vec<_> = mkv
         .global()
         .filter(|(n, _)| n.eq_ignore_ascii_case("genre"))
@@ -956,7 +974,7 @@ fn matroska_without_padding_updates_in_place() {
     let f = matroska(&dir, "n.mkv");
     let (_, r) = write_it(&f, &staged(&[("synopsis", &"grown ".repeat(50))]), false);
     r.expect("the write");
-    let mkv = fastmkv::open(&f).unwrap();
+    let mkv = mkv_edit::open(&f).unwrap();
     assert!(!mkv.seating().front, "sent to the end, not re-seated");
     assert_eq!(mkv.seating().tags_padding, 0);
 }
@@ -1041,7 +1059,7 @@ fn a_file_from_mkvmerge_is_written() {
     assert_eq!(text(&after, "genre").as_deref(), Some("Test"));
     assert_eq!(stream_kinds(&f), kinds);
 
-    let mkv = fastmkv::open(&f).unwrap();
+    let mkv = mkv_edit::open(&f).unwrap();
     assert!(
         mkv.seating().front,
         "re-seated: mkvmerge had them at the end"
@@ -1089,7 +1107,7 @@ fn a_file_mkvpropedit_has_edited_is_written() {
     edit(&["--edit", "info", "--set", &long]);
     edit(&["--add-track-statistics-tags"]);
     assert!(
-        !fastmkv::open(&f).unwrap().seating().front,
+        !mkv_edit::open(&f).unwrap().seating().front,
         "mkvpropedit is expected to have moved the tags"
     );
 
@@ -1100,7 +1118,7 @@ fn a_file_mkvpropedit_has_edited_is_written() {
 
     let (_, r) = write_it(&f, &staged(&[("synopsis", &"grown ".repeat(80))]), true);
     r.expect("the write");
-    let mkv = fastmkv::open(&f).unwrap();
+    let mkv = mkv_edit::open(&f).unwrap();
     assert_eq!(mkv.survey.seek_heads, 1);
     assert!(mkv.seating().front);
     let after = probe::probe(&f).unwrap();
@@ -1179,7 +1197,7 @@ fn an_mp4_becomes_a_matroska_file() {
     );
     assert_eq!(text(&got, "yt_dlp_id").as_deref(), Some("12345"));
 
-    let mkv = fastmkv::open(&o.dest).unwrap();
+    let mkv = mkv_edit::open(&o.dest).unwrap();
     assert_eq!(mkv.title().as_deref(), Some("Original"));
     assert!(
         mkv.global().all(|(n, _)| !n.eq_ignore_ascii_case("title")),
@@ -1281,10 +1299,10 @@ fn a_matroska_file_is_not_converted_to_itself() {
     assert!(e.contains("already a Matroska file"), "{e}");
 }
 
-/// Compare both inputs to each field, including custom keys, before comparing
-/// the resolved and disputed values. A matching display can hide a lost atom.
+/// Pin the independent reads and the conflicts observed during the M3
+/// comparison. A matching display can hide a lost atom.
 #[test]
-fn snapshots_match_the_original_readers() {
+fn snapshots_preserve_movie_and_matroska_inputs() {
     let dir = workspace("snapshot-parity");
     let mdta = tagged(&dir, "fields.mp4");
     exiftool(&[
@@ -1313,7 +1331,7 @@ fn snapshots_match_the_original_readers() {
         &["-metadata", "creation_time=2024-02-04T03:18:59Z"],
     );
     let mkv = matroska(&dir, "segment.mkv");
-    let mut edit = fastmkv::open(&mkv).unwrap();
+    let mut edit = mkv_edit::open(&mkv).unwrap();
     for (key, value) in [
         ("TITLE", "Fallback"),
         ("LOCATION_CITY", "Lisbon"),
@@ -1324,47 +1342,75 @@ fn snapshots_match_the_original_readers() {
         edit.set(key, value).unwrap();
     }
     edit.plan().unwrap().apply().unwrap();
-    for path in [mdta, apple, mov, date, mkv] {
-        let old = probe::legacy(&path).unwrap();
-        let new = probe::probe(&path).unwrap();
-        assert_eq!(old.atoms, new.atoms, "{path:?}");
-        assert_eq!(old.xmp, new.xmp, "{path:?}");
-        for field in crate::model::schema::FIELDS {
-            assert_eq!(
-                old.lookup(field),
-                new.lookup(field),
-                "{path:?} {}",
-                field.id
-            );
-            assert_eq!(
-                old.disputes(field),
-                new.disputes(field),
-                "{path:?} {}",
-                field.id
-            );
+    for path in [&mdta, &apple, &mov, &date] {
+        let file = probe::probe(path).unwrap();
+        assert_eq!(file.atoms, ffprobe_tags(path), "{path:?}");
+        if path != &mdta {
+            assert!(file.xmp.is_empty(), "{path:?}");
         }
     }
+    let file = probe::probe(&mdta).unwrap();
+    let title = field_by_id("title").unwrap();
+    assert_eq!(file.lookup(title), Some(Value::text("Other")));
+    assert_eq!(
+        file.disputes(title),
+        Some((Value::text("Other"), Value::text("Original")))
+    );
+    assert_eq!(
+        file.xmp,
+        BTreeMap::from([
+            ("XMP-dc:Creator".into(), Value::text("Camera")),
+            (
+                "XMP-dc:Subject".into(),
+                Value::List(vec!["Sea".into(), "Surf".into()])
+            ),
+            ("XMP-dc:Title".into(), Value::text("Other")),
+        ])
+    );
+
+    let file = probe::probe(&mkv).unwrap();
+    assert_eq!(text(&file, "title").as_deref(), Some("Original"));
+    assert_eq!(text(&file, "custom").as_deref(), Some("Two"));
+    for key in ["encoder", "location_city", "preserved_name"] {
+        assert!(!file.atoms.contains_key(key));
+    }
+    assert_eq!(
+        file.xmp,
+        BTreeMap::from([
+            (
+                "XMP-iptcExt:LocationCreatedCity".into(),
+                Value::text("Lisbon")
+            ),
+            (
+                "XMP-xmpMM:PreservedFileName".into(),
+                Value::text("camera.mov")
+            ),
+        ])
+    );
 }
 
 #[test]
-fn matroska_previews_match_the_writer_for_both_padding_choices() {
+fn matroska_previews_for_both_padding_choices() {
     use crate::tags::mkv;
+    use frontload::metadata::tagform::MatroskaLayout::{Append, InPlace, Reseat, Unchanged};
     let dir = workspace("preview-mkv");
     let path = matroska(&dir, "layout.mkv");
     let file = probe::probe(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let long = "long ".repeat(100);
-    for changes in [
-        staged(&[("title", "Original")]),
-        staged(&[("category", "Live")]),
-        staged(&[("title", &long)]),
-        staged(&[("synopsis", &long), ("location", "Porto")]),
+    for (changes, expected) in [
+        (staged(&[("title", "Original")]), [Unchanged, Unchanged]),
+        (staged(&[("category", "Live")]), [InPlace, Reseat]),
+        (staged(&[("title", &long)]), [Reseat, Reseat]),
+        (
+            staged(&[("synopsis", &long), ("location", "Porto")]),
+            [Append, Reseat],
+        ),
     ] {
         let (atoms, xmp) = plan::keys(&file, &changes);
-        for pad in [false, true] {
+        for (pad, layout) in [false, true].into_iter().zip(expected) {
             let route = mkv::route(&file, &atoms, &xmp, pad).unwrap();
-            let old = mkv::legacy_route(&path, &atoms, &xmp, pad).unwrap();
-            assert_eq!(route, old, "pad={pad}, {changes:?}");
+            assert_eq!(route, layout, "pad={pad}, {changes:?}");
         }
     }
     let unmapped = staged(&[("xmp:XMP-test:Private", "value")]);
@@ -1413,33 +1459,34 @@ fn movie_preview_matches_the_compatibility_routes_without_writing() {
     );
     exiftool(&["-XMP-dc:Title=Other", "--", apple.to_str().unwrap()]);
     let iso = "+12.34500-123.45600+004.0/";
-    for path in [mdta, xmp, apple, fragment] {
+    // Observed before retiring the duplicate survey. Each row lists the
+    // four edits in order, first with F off, then with F on.
+    use Writer::{Exiftool, Ffmpeg, Native, TwoPass};
+    let edits = [
+        ("title", "New"),
+        ("coordinates", iso),
+        ("location", "Lisbon"),
+        ("genre", "Drama"),
+    ];
+    let native = [Exiftool, Native, Exiftool, Native];
+    let remux_xmp = [Exiftool, TwoPass, Exiftool, TwoPass];
+    for (path, off, on) in [
+        (mdta, native, [Native; 4]),
+        (xmp, native, native),
+        (apple, remux_xmp, remux_xmp),
+        (
+            fragment,
+            [Exiftool, Ffmpeg, Exiftool, Ffmpeg],
+            [Ffmpeg, Ffmpeg, TwoPass, Ffmpeg],
+        ),
+    ] {
         let before = std::fs::read(&path).unwrap();
         let file = probe::probe(&path).unwrap();
-        let native = crate::tags::native::survey(&path).unwrap().is_some();
-        for faststart in [false, true] {
-            for (key, value) in [
-                ("title", "New"),
-                ("coordinates", iso),
-                ("location", "Lisbon"),
-                ("genre", "Drama"),
-            ] {
+        for (faststart, expected) in [(false, off), (true, on)] {
+            for ((key, value), writer) in edits.into_iter().zip(expected) {
                 let p = plan::build(&file, &staged(&[(key, value)]), faststart);
                 assert!(p.refusal.is_none(), "{path:?} {:?}", p.refusal);
-                let in_place = p.atoms.iter().all(|(k, _)| {
-                    file.atoms.contains_key(&k.to_ascii_lowercase())
-                        && plan::exiftool_name(k).is_some()
-                });
-                let old = if in_place && (!faststart || atoms::layout(&path).is_faststart()) {
-                    Writer::Exiftool
-                } else if native {
-                    Writer::Native
-                } else if !file.xmp.is_empty() || !p.xmp.is_empty() {
-                    Writer::TwoPass
-                } else {
-                    Writer::Ffmpeg
-                };
-                assert_eq!(p.writer, old, "{path:?} {key} faststart={faststart}");
+                assert_eq!(p.writer, writer, "{path:?} {key} faststart={faststart}");
                 if key == "coordinates" {
                     assert_eq!(
                         p.atoms,
@@ -1680,4 +1727,34 @@ fn artwork_loss_is_refused_before_replacement() {
     assert!(r.is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     no_stages(&dir);
+}
+
+/// Exercise a real camera layout on a copy only (DESIGN §9.5).
+#[test]
+#[ignore = "needs real media; set TAGFORM_FIXTURE"]
+fn a_real_file_keeps_its_tracks_and_gains_a_key() {
+    let dir = workspace("native-camera");
+    let src = PathBuf::from(std::env::var_os("TAGFORM_FIXTURE").unwrap());
+    let dst = dir.join("fixture.mov");
+    std::fs::copy(src, &dst).unwrap();
+    let before = write::probe_streams(&dst);
+    let found = movie_tags::survey(&dst)
+        .unwrap()
+        .expect("a layout the writer handles");
+    let out = dir.join("out.mov");
+    movie_tags::rewrite(
+        &dst,
+        &out,
+        &found,
+        &[("origin".into(), "fixture".into())],
+        false,
+    )
+    .unwrap();
+    assert_eq!(write::probe_streams(&out), before, "a track changed");
+    let after = movie_tags::survey(&out).unwrap().unwrap();
+    assert_eq!(after.entries.len(), found.entries.len() + 1);
+    assert_eq!(
+        ffprobe_tags(&out).get("origin"),
+        Some(&Value::text("fixture"))
+    );
 }

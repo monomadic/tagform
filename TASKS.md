@@ -4,9 +4,8 @@
 
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
-Capture M1 before changing dependencies. For each subsequent stage, pin the
-tested Frontload Git revision, commit the lockfile and record both revisions
-with the comparison results.
+The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m7-results)
+record the tested revision pair and remaining compatibility paths.
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
   runs, conversion refusals and offscreen form and plan screenshots. Include
@@ -35,9 +34,11 @@ with the comparison results.
   and Matroska metadata conversion. [Replay](tests/metadata/README.md)
   checks mixed batches, repeat writes, dry runs, exit codes, chapters,
   destination protection and explicit `--lossy` consent.
-- [ ] **M7.** Compare M1 results, rerun CI checks and inspect fresh offscreen
-  captures. Remove redundant code, unused direct dependencies and obsolete
-  CI checkouts. Verify a clean build and document remaining tools and fallbacks.
+- [x] **M7.** Retired duplicate readers, placement logic and the native
+  writer after comparison. The locked build and Rust tests pass without
+  sibling checkouts. CI uses Frontload `6f67148` through Cargo. The
+  [replay](tests/metadata/README.md) matched all ten offscreen captures.
+  [Install instructions](README.md#install) cover the runtime assets.
 
 ## Write-path safety audit
 

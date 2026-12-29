@@ -670,10 +670,6 @@ dependencies = [
 [[package]]
 name = "fastmkv"
 version = "0.1.0"
-
-[[package]]
-name = "fastmkv"
-version = "0.1.0"
 source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 
 [[package]]
@@ -764,7 +760,7 @@ version = "0.1.0"
 source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 dependencies = [
  "blake3",
- "fastmkv 0.1.0 (git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106)",
+ "fastmkv",
  "frontload-containers",
  "moover",
  "mp4tags",
@@ -2605,10 +2601,8 @@ dependencies = [
  "anyhow",
  "chrono",
  "crossterm",
- "fastmkv 0.1.0",
  "frontload",
  "image",
- "mp4box",
  "ratatui",
  "ratatui-image",
  "ratatui-textarea",

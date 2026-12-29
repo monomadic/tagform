@@ -3,7 +3,13 @@
 **Status:** milestones 0–5 built, 6 largely built (see §16); 7–8 outstanding.
 **Language:** Rust. **Repository:** standalone —
 [monomadic/tagform](https://github.com/monomadic/tagform). **Install:**
-`cargo build --release`, binary to `~/.local/bin/tagform`.
+`cargo build --release --locked`, binary to `~/.local/bin/tagform` and
+`assets/tagform.exiftool.cfg` to `~/.local/bin/assets/` (see the [install steps](README.md#install)).
+
+The [Frontload migration](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
+is separate from the form milestones in §16. Frontload owns the storage
+profile, file snapshots, edit routing, staged transactions and transfers.
+Tagform owns the controls, external commands and confirmation policy.
 
 > **How to read this document.** It is a design document written ahead of the code,
 > and the code has since answered some of it. Anything marked
@@ -613,12 +619,11 @@ unrecognised. `yt_dlp_extractor`, `yt_dlp_id`, `yt_dlp_slug`,
 
 ### 4.1 Read
 
-**Two readers, always.** `ffprobe -v error -show_entries format_tags -of json`
-for the atoms, and `exiftool -j -G1 -n -XMP:all` for the XMP that ffprobe is
-blind to (§2.2). Keys are lower-cased for lookup; the original casing is
-retained for round-tripping unrecognised keys. exiftool exits non-zero on a
-file with no XMP at all — that is the common case for a plain download, not an
-error, and the reader treats it as such.
+`frontload::metadata::tagform::Snapshot::read` reads native tags and records
+the file revision. For movies, Tagform supplies ffprobe for header dates,
+ambiguous or uncommon values, and ExifTool for XMP. Only a successful read
+can establish that XMP is absent. Ambiguous targets open read only.
+Matroska uses the native walk in §9.6.
 
 Reading with ffprobe alone would report every footage file as having no people,
 no tags, no channel, no location and no rating — and the form would then offer
@@ -1386,40 +1391,26 @@ raised only when a file failed.
 
 ### 9.2 Choosing a backend — from the file, not from a flag
 
-There are two writers, and the choice between them is a **correctness** decision
-the tool makes, never a preference the user expresses:
+Frontload previews each edit against the file revision that supplied the
+form. A changed source, pending journal, read-only snapshot or failed
+survey stops the edit. Matroska always uses its own writer (§9.6).
 
-```
-                    ┌─ adding a key the file does not have?
-                    │        (in place writes it unreadably — CONTAINER §3.2)
-          ┌─────────┴─────────┐
-        no│                   │yes
-          ▼                   ▼
-   carries XMP?          carries XMP?
-    ┌─────┴─────┐         ┌────┴────┐
-  yes│          │no     no│         │yes
-    ▼           ▼         ▼          ▼
- exiftool   exiftool    ffmpeg    TWO-PASS
- in place   in place    remux     remux, then re-apply
- (must —    (cheap,               the XMP snapshot
- remux      keeps inode           taken at read time
- destroys   + xattrs)
- XMP)
-```
+For MP4 and MOV, `tags/plan.rs` supplies the current layout and the keys
+Tagform can update with ExifTool. Frontload selects the first applicable
+route.
 
-Two measured facts drive every branch: a remux destroys XMP (§2.2), and an
-in-place write cannot *add* an mdta key — exiftool writes it, exiftool reads it
-back, and ffprobe cannot see it (docs/CONTAINER.md §3.2). Updating a key that is
-already present is safe in place; adding one is not.
+| Condition | Writer |
+| --- | --- |
+| All atom edits can update existing keys in place and the index can stay put | `Exiftool` (§9.3) |
+| The native survey supports the layout | `Native` (§9.5) |
+| A remux is needed and there is existing or requested XMP | `TwoPass`, with ExifTool restoring the final properties |
+| A remux is needed and no XMP is involved | `Ffmpeg` |
 
-The two-pass case is not exotic — it is what happens the first time you set
-Category on a footage clip that has XMP but no `category` atom. It works only
-because
-both readers always run, so the XMP snapshot exists before the remux eats it.
-
-All three branches are built — `Writer::Exiftool`, `Writer::Ffmpeg`,
-`Writer::TwoPass` in `tags/plan.rs`, chosen from the file and executed in
-`tags/write.rs`.
+ExifTool cannot reliably add an `mdta` key (docs/CONTAINER.md §3.2) and
+rewrites ISO 6709 values. A remux destroys XMP (§2.2). The preview accounts
+for both limits before the user confirms. For all staged routes Tagform
+checks the final file with independent readers before Frontload verifies
+the packets and untouched metadata and publishes it.
 
 ⟨designed⟩ **`--writer` and `--force` do not exist**, and their absence is not
 a gap. The choice is a correctness decision, and every flag that lets a user
@@ -1508,16 +1499,16 @@ four custom keys then round-trip through ffprobe with the other 20 untouched.
 
 `tagform` ships `assets/tagform.exiftool.cfg` declaring `actors`, `channel`,
 `type`, `rating`, `origin`, `source_url` and `webpage_url` on
-`QuickTime::Keys`, and passes `-config` on every exiftool invocation. It is a
+`QuickTime::Keys`, and passes `-config` on ExifTool writes. It is a
 **required runtime asset**, installed alongside the binary — not an optional
 extra, and not something to regenerate at runtime.
 
 #### 9.3.2 Fallbacks
 
-If the moov cannot grow into the available padding, or exiftool exits non-zero,
-the writer falls back to the remux — **unless** the file carries XMP, in which
-case it fails loudly instead. Falling back to a writer known to destroy data is
-not a fallback.
+Frontload selects the route before confirmation. If the native survey
+declines a layout, a remux may be planned with XMP restoration when needed.
+An ExifTool error or failed verification ends the job. Never retry the edit
+through a different backend.
 
 #### 9.3.3 The accepted risk
 
@@ -1653,19 +1644,12 @@ is off by default and shown in the plan as an explicit line.
 
 ### 9.5 The native writer ⟨built, differs⟩
 
-**Built** as `tags/native.rs`, and preferred over both remux paths wherever it
-handles the file. This section supersedes the backend choice in §9.2; the
-measurements behind it are docs/CONTAINER.md §8 and §9. What differs from the
-plan below is one thing the spike did not meet, described at the end.
+Frontload’s `mp4tags` crate can add keys while preserving XMP and timed
+metadata. A remux loses XMP and cannot carry an iPhone’s `mebx` track for
+orientation and Live Photo data (CONTAINER §2 and §6). ExifTool in place
+keeps both, but a new key can be invisible to ffprobe (CONTAINER §3.2).
 
-Both current backends are wrong in a way the other is not. The remux destroys
-XMP (CONTAINER §2) and cannot carry a `mebx` timed-metadata track at all
-(CONTAINER §6) — which on an iPhone clip means its orientation and its Live
-Photo data. The in-place writer preserves both, but cannot add a key that
-ffprobe will read (CONTAINER §3.2). The whole three-backend decision tree in
-§9.2 exists to route around that pair of holes.
-
-CONTAINER §8 shows the second hole is not a property of the format. exiftool
+CONTAINER §8 explains why. ExifTool
 appends the key name to the file's own `keys` box but writes the value into a
 `moov/meta` box of its own, leaving a key with no `ilst` item behind it;
 ffprobe pairs the two by index within one box and so sees nothing. **Write the
@@ -1686,17 +1670,10 @@ where the in-place writer cannot add them; all three `mebx` tracks and 768 of
 nothing parses them, and XMP survives because the `uuid` box is copied like
 any other.
 
-**On the crate.** `mp4box` (0.13, MIT) supplies the box tree, the extent map,
-the chunk-offset fixup and a `Faststart` command — the tedious half. Its *tag*
-layer is iTunes `ilst` only and is unusable here for the reason §2 gives, so
-the `keys`/`ilst` builders are ours. That split is the whole design: we own the
-part this tool is about, and borrow the part that is only arithmetic.
-
-**What this collapses.** `Writer::TwoPass` stops existing: there is no remux to
-restore XMP from. `Writer::Ffmpeg` narrows to nothing the native writer cannot
-do, and `plan.rs`'s decision tree becomes a single question — can this file be
-rewritten natively? The XMP snapshot stays, because reading still needs both
-readers (§4.1); it just stops being load-bearing for the write.
+**On the crate.** Frontload’s `mp4tags` owns the `mdta` survey and
+`keys`/`ilst` builders. It uses `mp4box` for box editing and offset fixup.
+Tagform calls the profile transaction for rewrites. The verification covers
+the result after any additional ExifTool step.
 
 **A file can carry two mdta boxes, and they collide.** The plan missed this;
 the round-trip verify caught it on the first real file. Anything the exiftool
@@ -1707,34 +1684,17 @@ every mdta box into the file's own, keeps any name only the stray box had, and
 removes the stray box. A file that has been through the in-place writer comes
 out repaired rather than inheriting the collision.
 
-**Order of work.** Steps 1 and 2 are done; the writer lands *beside* the
-existing two and is chosen only when it verifies.
-
-1. ✅ `tags/native.rs`: the `keys`/`ilst` builders and the survey, all pure
-   functions over bytes, tested without media.
-2. ✅ Routed in `plan.rs` as `Writer::Native`, with ffmpeg and exiftool kept as
-   fallbacks for the layouts it declines. The verify in `write.rs` proves the
-   result exactly as it does for a remux: streams, duration, tags, layout.
-3. ◐ The fixture suite (§14) — built for everything ffmpeg can generate,
-   including XMP survival, the round-trip and the failure paths. What it still
-   cannot cover is what a generator cannot make: `mebx`, `gpmd`, and a file
-   above 4 GiB. `native.rs` carries an `#[ignore]`d test taking a path in
-   `TAGFORM_FIXTURE` for the first of those.
-4. ⬜ Only then remove the two-pass path and the remux. Those three uncovered
-   cases are exactly what the fallbacks are for, so this waits on real media,
-   not on more code.
-
-**Where it must decline**, all untested and each a reason the fallbacks stay:
-fragmented mp4 (`moof`), files above 4 GiB whose 32-bit `stco` offsets would
-overflow (the crate reports these rather than converting to `co64`), and any
-file whose tags live somewhere neither §8 layout covers. Declining is cheap and
-correct; guessing is neither.
+**Limits.** A fragmented MP4 or an unsupported tag layout can require
+`Writer::Ffmpeg` or `Writer::TwoPass` when the native survey declines.
+Use the latter whenever the file carries XMP or the edit creates it.
+An offset overflow during a rewrite stops the job. See the
+[migration results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m7-results)
+for the remaining routes and their tests.
 
 ### 9.6 Matroska
 
-**Built** as `tags/mkv.rs`, over the `fastmkv` crate (`../fastmkv`, whose
-`docs/PROPOSAL-2.md` holds the container-level design and measurements).
-A file is Matroska by its EBML magic, not its extension.
+Frontload bundles `fastmkv`. Tagform’s `tags/mkv.rs` detects EBML magic
+and translates Frontload’s placement preview for the form.
 
 Every MP4 writer here would treat an `.mkv` as an MP4: the remux picked the
 mp4 muxer for it and failed only because the file carried an attachment. A
@@ -1781,7 +1741,8 @@ same thing of each: what a reader needs first, at the front of the file.
 | either | a title that does not fit at the front | re-seats; `Info` also holds the duration, and never goes to the end |
 
 A re-seat is a copy, not a remux: every cluster is carried byte for byte.
-It costs one pass over the file, once, after which edits cost kilobytes.
+The table describes placement in a staged copy. Even an edit that fits in
+the existing padding goes through packet verification before publication.
 
 **Files from other tools.** Tested on what ffmpeg, mkvmerge and mkvpropedit
 write. mkvmerge puts the tags after the clusters, so with the switch on its
@@ -2045,10 +2006,10 @@ tagform/
     ├── config.rs                 # the yt-dlp alias parse (§3.5)
     ├── thumb.rs                  # extraction, cache, ratatui-image (§8)
     ├── model/
-    │   ├── schema.rs             # FIELDS — the field/key table (§3)
+    │   ├── schema.rs             # controls for the Frontload fields (§3)
     │   └── value.rs              # Value, Agg (§4.3)
     ├── tags/
-    │   ├── probe.rs              # ffprobe + exiftool → FileTags (§4.1)
+    │   ├── probe.rs              # snapshot and movie providers → FileTags (§4.1)
     │   ├── atoms.rs              # atom-chain parse, faststart (§9.2.1)
     │   ├── plan.rs               # what to write, and which backend (§9.1, §9.2)
     │   └── write.rs              # executing a plan: remux, verify, rename (§9.2.1)
@@ -2136,11 +2097,11 @@ both write `artist` (§17.4), so setting them to different values cannot be
 honoured — the verify catches it and the write fails with the original intact.
 Answering §17.4 is what should change that test.
 
-⟨designed⟩ **Still not covered**, and each is a reason `Writer::Ffmpeg` and
-`Writer::TwoPass` are still in the tree: a `mebx` fixture (it cannot be
-generated — `native.rs` has an `#[ignore]`d test taking `TAGFORM_FIXTURE`
-instead), a GoPro `gpmd` clip, a file above 4 GiB whose 32-bit `stco` offsets
-would overflow, and the no-space path.
+The fixture suite covers synthetic `mebx`, vendor UUID preservation and
+simulated low space. Real camera layouts, including GoPro `gpmd`, and
+32-bit offset overflow above 4 GiB still need separate coverage.
+`tags/fixtures.rs` keeps an ignored native rewrite test using a copy of
+`TAGFORM_FIXTURE`.
 
 **Manual**: kitty / Ghostty / iTerm2 / tmux / plain xterm-256color for the
 thumbnail ladder, and one run over SMB for the timing story in §9.3.

@@ -93,26 +93,6 @@ pub fn probe(path: &Path) -> Result<FileTags> {
     })
 }
 
-/// Keep the pre-migration projection available for differential fixtures.
-#[cfg(test)]
-pub(super) fn legacy(path: &Path) -> Result<FileTags> {
-    let (atoms, xmp) = if crate::tags::mkv::is_matroska(path) {
-        let old = crate::tags::mkv::read(path)?;
-        (old.atoms, old.xmp)
-    } else {
-        let mut xmp = probe_xmp(path)?;
-        xmp.remove("SourceFile");
-        xmp.remove("XMP-x:XMPToolkit");
-        (probe_atoms(path)?, xmp)
-    };
-    Ok(FileTags {
-        path: path.into(),
-        fingerprint: None,
-        atoms,
-        xmp,
-    })
-}
-
 pub(crate) fn probe_atoms(path: &Path) -> Result<BTreeMap<String, Value>> {
     let out = Command::new("ffprobe")
         .args(["-v", "error", "-show_entries", "format_tags", "-of", "json"])

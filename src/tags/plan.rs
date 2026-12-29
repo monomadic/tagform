@@ -13,7 +13,7 @@ use crate::tags::probe::FileTags;
 
 /// exiftool's tag name for each container key, as declared in
 /// `assets/tagform.exiftool.cfg`. Measured against a real file: a key missing
-/// from here cannot be updated in place, which is what forces a remux.
+/// from here cannot be updated in place, so the container must be rewritten.
 pub const EXIFTOOL_KEY_NAMES: &[(&str, &str)] = &[
     ("title", "Title"),
     ("actors", "Actors"),
@@ -152,7 +152,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
 
     if crate::tags::mkv::is_matroska(&file.path) {
         let (why, refusal) = match crate::tags::mkv::route(file, &atoms, &xmp, want_faststart) {
-            Ok(route) => (route.why(), None),
+            Ok(layout) => (crate::tags::mkv::why(layout), None),
             Err(e) => ("read only", Some(e.to_string())),
         };
         return FilePlan {
