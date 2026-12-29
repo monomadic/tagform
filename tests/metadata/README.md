@@ -43,3 +43,8 @@ dispute on mdta with conflicting XMP, iTunes MP4, MOV user data, a movie
 header timestamp and Matroska with duplicate spellings. Run the full replay
 above to compare the form, mixed selection and preview and inspect the
 additional `partial.png` capture.
+
+The M4 replay also checks both Matroska padding preferences. On the salvaged
+target, padding requires a copy while `--no-faststart` fits the same tags
+in place. Temporary pending journals on each container must survive a
+refused dry run byte for byte.

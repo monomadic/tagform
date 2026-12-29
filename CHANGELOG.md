@@ -26,6 +26,8 @@ in `AGENTS.md`.
 
 ### Fixed
 
+- Preview and save now stop for pending Frontload recovery, and Matroska previews refuse XMP properties with no tag mapping.
+
 - Opening a file now fails if it changes during the read or if ExifTool returns a malformed result.
 
 - Staging Actors and Artist with different values is refused before the

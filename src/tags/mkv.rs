@@ -98,8 +98,6 @@ pub enum Route {
     Append,
     /// A copy with the metadata at the front and room after it.
     Reseat,
-    /// `fastmkv` will not edit this file; the write will say why.
-    Refused,
 }
 
 impl Route {
@@ -108,7 +106,6 @@ impl Route {
             Route::InPlace => "the tags fit in the room the file has for them",
             Route::Append => "no room at the front, so the tags go to the end of the file",
             Route::Reseat => "copies the file with its tags at the front and room after them",
-            Route::Refused => "not a file the Matroska writer can edit; the write will say why",
         }
     }
 }
@@ -198,17 +195,39 @@ fn decide(mkv: &Mkv, pad: bool) -> fastmkv::Result<(Job, Route)> {
     }
 }
 
+/// Estimate placement without executing or recovering anything. During
+/// migration the independent staging path below still writes the copy.
 pub fn route(
+    file: &super::probe::FileTags,
+    atoms: &[(String, String)],
+    xmp: &[(String, Vec<String>)],
+    pad: bool,
+) -> Result<Route> {
+    use frontload::metadata::tagform::MatroskaLayout;
+    let source = file
+        .fingerprint
+        .as_ref()
+        .ok_or_else(|| anyhow!("missing file identity"))?;
+    let preview = source
+        .preview_matroska(&file.path, atoms, xmp, pad)
+        .map_err(anyhow::Error::from_boxed)?;
+    Ok(match preview.layout {
+        MatroskaLayout::InPlace | MatroskaLayout::Unchanged => Route::InPlace,
+        MatroskaLayout::Append => Route::Append,
+        MatroskaLayout::Reseat => Route::Reseat,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn legacy_route(
     path: &Path,
     atoms: &[(String, String)],
     xmp: &[(String, Vec<String>)],
     pad: bool,
-) -> Route {
-    let decided = fastmkv::open(path).and_then(|mut mkv| {
-        stage(&mut mkv, atoms, xmp)?;
-        decide(&mkv, pad)
-    });
-    decided.map_or(Route::Refused, |(_, route)| route)
+) -> fastmkv::Result<Route> {
+    let mut mkv = fastmkv::open(path)?;
+    stage(&mut mkv, atoms, xmp)?;
+    decide(&mkv, pad).map(|(_, route)| route)
 }
 
 /// Write the plan into `tmp`, which must not exist. The original is only

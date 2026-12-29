@@ -76,6 +76,10 @@ def check(binary, work, capture):
         (work / name).write_text(json.dumps(data, indent=2) + "\n")
         compare(name, data, work)
 
+    unpadded = cli("clone", "--dry-run", "--no-faststart", "damaged.mkv", "salvaged.mkv").splitlines()
+    if ("tags fit" not in unpadded[0] or "copies the file" not in cases["restore"][0]
+            or unpadded[1:] != cases["restore"][1:]):
+        raise RuntimeError("Changing padding should change placement and keep all proposed tags")
     if capture:
         screenshots(binary, work)
     if not cli("diff", "ocean.mp4", "ocean.mp4").startswith("Metadata bytes match"):
@@ -87,6 +91,14 @@ def check(binary, work, capture):
     for flags in [("--dry-run",), ()]:
         if "read-only metadata" not in cli("clone", *flags, "ocean.mp4", "damaged.mkv", code=1):
             raise RuntimeError("Incomplete target was offered for editing")
+    for name in ("segment.mkv", "ocean.mp4"):
+        journal = work / ("." + name + ".frontload-journal")
+        journal.write_bytes(b"pending")
+        source = "segment.mkv" if name == "ocean.mp4" else "ocean.mp4"
+        error = cli("clone", "--dry-run", "--no-faststart", source, name, code=1)
+        if "Recover" not in error or journal.read_bytes() != b"pending":
+            raise RuntimeError("Dry run did not leave pending recovery alone")
+        journal.unlink()
     if before != originals():
         raise RuntimeError("Read, dry run, preview or refused conversion changed media")
 

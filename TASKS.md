@@ -21,9 +21,11 @@ with the comparison results.
 - [x] **M3.** Expose Frontload's byte comparison as `tagform diff SOURCE COPY`.
   Frontload `87ae9ff` detects the missing file and track tags after a field
   clone and flags the damaged source as incomplete.
-- [ ] **M4.** Use read-only previews for confirmation and dry runs. Compare
-  key changes, refusals and layout choices for both `F` states and
-  `--no-faststart`. Keep a tested route for unsupported layouts.
+- [x] **M4.** Use Frontload `67787f1` for Matroska confirmation and clone dry
+  runs. Compare both padding choices with the original writer. Guard pending
+  journals, incomplete transfers and edits with no MKV mapping.
+- [ ] **M4.** Compare MP4/MOV previews, refusals and layout choices for both
+  `F` states. Keep a tested route for unsupported layouts.
 - [ ] **M5.** Switch the queue one route at a time, starting with MKV, then
   MP4/MOV atoms and combined XMP edits. Verify stale-file refusals, attributes,
   progress, queued edits, failure reporting and rename-after-success offscreen.

@@ -113,6 +113,8 @@ pub struct FilePlan {
     pub faststart: bool,
     pub layout: Layout,
     pub why: &'static str,
+    /// Keep a preview refusal distinct from a no-op. Neither may be queued.
+    pub refusal: Option<String>,
 }
 
 impl FilePlan {
@@ -148,7 +150,10 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
     let (atoms, xmp) = keys(file, staged);
 
     if crate::tags::mkv::is_matroska(&file.path) {
-        let route = crate::tags::mkv::route(&file.path, &atoms, &xmp, want_faststart);
+        let (why, refusal) = match crate::tags::mkv::route(file, &atoms, &xmp, want_faststart) {
+            Ok(route) => (route.why(), None),
+            Err(e) => ("read only", Some(e.to_string())),
+        };
         return FilePlan {
             path: file.path.clone(),
             fingerprint: file.fingerprint.clone(),
@@ -159,7 +164,8 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
             // An MP4 notion. Said to be the usual one so the confirmation
             // screen has nothing to remark on.
             layout: Layout::FastStart,
-            why: route.why(),
+            why,
+            refusal,
         };
     }
 
@@ -226,6 +232,14 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
         faststart: want_faststart,
         layout,
         why,
+        refusal: file
+            .fingerprint
+            .as_ref()
+            .and_then(|source| match source.is_current(&file.path) {
+                Ok(true) => None,
+                Ok(false) => Some("file changed, reopen it before editing".into()),
+                Err(e) => Some(e.to_string()),
+            }),
     }
 }
 

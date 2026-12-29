@@ -935,7 +935,13 @@ impl App {
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
-                Some(plan::build(&self.files[*i], &sound, self.faststart))
+                let plan = plan::build(&self.files[*i], &sound, self.faststart);
+                if let Some(reason) = &plan.refusal {
+                    let name = plan.path.file_name().unwrap_or_default().to_string_lossy();
+                    skipped.get_or_insert_with(|| format!("{name} · {reason}"));
+                    return None;
+                }
+                Some(plan)
             })
             .filter(|p| !p.is_empty())
             .collect();
@@ -1200,6 +1206,7 @@ impl App {
             faststart: false,
             layout: crate::tags::atoms::Layout::FastStart,
             why: "test",
+            refusal: None,
         };
         let jobs: Vec<Job> = waiting
             .iter()
@@ -1348,7 +1355,7 @@ impl App {
             })
             .unwrap_or_default();
         let plan = plan::build(file, &sound, self.faststart);
-        if plan.is_empty() {
+        if plan.is_empty() || plan.refusal.is_some() {
             q.waiting.remove(at);
         } else {
             let rename = self.rename_after.contains(&i);

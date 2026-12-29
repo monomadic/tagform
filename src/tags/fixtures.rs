@@ -1306,3 +1306,51 @@ fn snapshots_match_the_original_readers() {
         }
     }
 }
+
+#[test]
+fn matroska_previews_match_the_writer_for_both_padding_choices() {
+    use crate::tags::mkv;
+    let dir = workspace("preview-mkv");
+    let path = matroska(&dir, "layout.mkv");
+    let file = probe::probe(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let long = "long ".repeat(100);
+    for changes in [
+        staged(&[("title", "Original")]),
+        staged(&[("category", "Live")]),
+        staged(&[("title", &long)]),
+        staged(&[("synopsis", &long), ("location", "Porto")]),
+    ] {
+        let (atoms, xmp) = plan::keys(&file, &changes);
+        for pad in [false, true] {
+            let route = mkv::route(&file, &atoms, &xmp, pad).unwrap();
+            let old = mkv::legacy_route(&path, &atoms, &xmp, pad).unwrap();
+            assert_eq!(route, old, "pad={pad}, {changes:?}");
+        }
+    }
+    let unmapped = staged(&[("xmp:XMP-test:Private", "value")]);
+    let refused = plan::build(&file, &unmapped, true);
+    assert!(refused.refusal.as_deref().unwrap().contains("no mapping"));
+    assert!(write::execute(&refused, &file.xmp, &mut |_| {}).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn a_journal_appearing_after_probe_blocks_previews_and_confirmed_writes() {
+    let dir = workspace("pending-journal");
+    for path in [matroska(&dir, "pending.mkv"), tagged(&dir, "pending.mp4")] {
+        let file = probe::probe(&path).unwrap();
+        let changes = staged(&[("title", "Changed")]);
+        let confirmed = plan::build(&file, &changes, false);
+        let before = std::fs::read(&path).unwrap();
+        let journal = frontload::inplace::journal_path(&path);
+        std::fs::write(&journal, b"pending").unwrap();
+        assert!(probe::probe(&path).is_err());
+        let next = plan::build(&file, &changes, false);
+        assert!(next.refusal.as_deref().unwrap().contains("Recover"));
+        assert!(write::execute(&confirmed, &file.xmp, &mut |_| {}).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read(&journal).unwrap(), b"pending");
+        std::fs::remove_file(journal).unwrap();
+    }
+}

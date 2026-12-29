@@ -118,6 +118,11 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<i32> {
         let edits = changes(&target, &rows);
         let plan = plan::build(&target, &edits, opts.faststart);
         let shown = path.display();
+        if let Some(reason) = &plan.refusal {
+            eprintln!("tagform: {shown}: {reason}");
+            failed = true;
+            continue;
+        }
         if plan.is_empty() {
             println!("{shown}: already matches");
             continue;

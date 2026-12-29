@@ -237,6 +237,9 @@ pub fn execute(
             return Err(WriteError::Changed);
         }
     }
+    if let Some(reason) = &plan.refusal {
+        return Err(WriteError::Failed(anyhow!("{reason}")));
+    }
     match plan.writer {
         Writer::Exiftool => in_place(plan, on),
         Writer::Native => native_write(plan, on),
