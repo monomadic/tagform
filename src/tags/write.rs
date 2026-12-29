@@ -11,11 +11,10 @@ use std::process::{Command, Stdio};
 
 use crate::model::value::Value;
 use crate::tags::atoms;
-use crate::tags::mkv;
 use crate::tags::plan::{exiftool_name, junk_clears, FilePlan, Writer};
 use crate::tags::probe;
 use crate::tags::rename::NAME_MAX;
-use frontload::metadata::tagform::Transaction;
+use frontload::metadata::tagform::{MatroskaConversion, Transaction};
 
 /// What a remux has to reproduce exactly: one entry per stream the file
 /// carries, so the result can be checked against the source rather than hoped
@@ -294,29 +293,27 @@ pub fn carried(src: &Path) -> Carried {
 /// rules, and not by ffmpeg, which would bring the muxer's bookkeeping
 /// along and put the title in both places.
 pub fn to_matroska(
-    src: &Path,
+    source: &probe::FileTags,
     dest: &Path,
     kept: &[StreamShape],
-    atoms: &[(String, String)],
-    xmp: &[(String, Vec<String>)],
+    metadata: &MatroskaConversion,
     on: OnStep<'_>,
 ) -> Result<(), WriteError> {
     step(on, "preparing", 0.0);
+    let src = &source.path;
     if dest.exists() {
         return Err(WriteError::Failed(anyhow!(
             "{} already exists",
             dest.display()
         )));
     }
-    let dir = dest.parent().unwrap_or(Path::new("."));
+    let dir = dest
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
     // Two copies exist for a moment: what ffmpeg made, and the seated one.
-    let need = 2 * size + HEADROOM;
-    if let Some(avail) = atoms::free_bytes(dir) {
-        if avail < need {
-            return Err(WriteError::NoSpace { need, avail });
-        }
-    }
+    check_space(size.saturating_mul(2), atoms::free_bytes(dir))?;
 
     let seated = fresh_temp(dest).map_err(WriteError::Failed)?;
     let muxed = seated.with_extension("mux.mkv");
@@ -359,19 +356,30 @@ pub fn to_matroska(
     .map_err(WriteError::Failed)?;
 
     step(on, "writing tags", 0.65);
-    mkv::seat(&muxed, &seated, atoms, xmp).map_err(WriteError::Failed)?;
+    metadata
+        .write_metadata(&muxed, &seated)
+        .map_err(shared_error)?;
 
     step(on, "verifying", REMUX_SHARE);
     verify_duration(src, &seated).map_err(WriteError::Failed)?;
     verify_kept(kept, &seated).map_err(WriteError::Failed)?;
-    verify_atoms(&seated, atoms).map_err(WriteError::Failed)?;
-    if !xmp.is_empty() {
-        verify_xmp(&seated, xmp).map_err(WriteError::Failed)?;
+    metadata.verify_layout(src, &seated).map_err(shared_error)?;
+    verify_atoms(&seated, &metadata.atoms).map_err(WriteError::Failed)?;
+    if !metadata.xmp.is_empty() {
+        verify_xmp(&seated, &metadata.xmp).map_err(WriteError::Failed)?;
     }
 
     step(on, "finishing", 0.97);
     if let Some(t) = mtime(src) {
         restore_mtime(&seated, t);
+    }
+    // The mapping, consent to losses and streams must refer to the same revision.
+    let revision = source.fingerprint.as_ref().ok_or(WriteError::Changed)?;
+    if !revision
+        .is_current(src)
+        .map_err(|e| WriteError::Failed(e.into()))?
+    {
+        return Err(WriteError::Changed);
     }
     // A hard link fails if `dest` has appeared since it was looked for,
     // where a rename would replace it.

@@ -31,9 +31,10 @@ with the comparison results.
   through final XMP and packet verification. The single ExifTool command
   stays in place. [Replay](tests/metadata/README.md) covers the queue,
   stale-file failure, rename-after-success and raw Matroska restoration.
-- [ ] **M6.** Use shared metadata rules for `clone` and `convert`. Retain CLI
-  selection, dry runs, exit codes, destination protection and `--lossy`
-  consent. Check cross-container results and repeat writes.
+- [x] **M6.** Use Frontload `6f67148` for clone selection, target comparison
+  and Matroska metadata conversion. [Replay](tests/metadata/README.md)
+  checks mixed batches, repeat writes, dry runs, exit codes, chapters,
+  destination protection and explicit `--lossy` consent.
 - [ ] **M7.** Compare M1 results, rerun CI checks and inspect fresh offscreen
   captures. Remove redundant code, unused direct dependencies and obsolete
   CI checkouts. Verify a clean build and document remaining tools and fallbacks.

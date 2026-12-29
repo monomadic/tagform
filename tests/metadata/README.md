@@ -67,3 +67,17 @@ corruption, artwork loss, stale publication, mode and modification time.
 It checks the in-place inode and extended attributes on macOS. The synthetic
 MOV uses an opaque timed track with a `mebx` sample entry and a vendor UUID.
 The low-space test injects the available capacity at the preflight check.
+
+The M6 replay generates a separate MP4, MOV and MKV batch under
+`transfers/`. It checks selective and complete clones, an existing XMP cast,
+target-only values, custom atoms and XMP, device exclusions and unchanged
+inodes on repeat. A private `df` stub simulates a full volume only for the
+tested child processes. Clone and convert must return 3 for space alone.
+A missing target in the same clone batch changes the result to 1.
+
+The MOV conversion fixture includes chapters, subtitles, timecode and
+unmapped metadata. The loss report must match the preview, and ffprobe
+independently checks the resulting streams, chapter times, names and tags.
+The offscreen replay adds `cloned.png` and `converted.png`. Inspect the
+cast and separate Artist across three targets, then the authored title and
+Lisbon location on the converted MKV.

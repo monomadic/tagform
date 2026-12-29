@@ -1,24 +1,8 @@
-//! Matroska, through `fastmkv` (DESIGN §9.6).
+//! Matroska detection and placement messages (DESIGN §9.6).
 //!
-//! A separate backend rather than a fourth route through the MP4 ones: an
-//! `.mkv` has no atoms and no XMP, and every MP4 writer here would treat it
-//! as one. What this module does is translate. The form and the planner
-//! speak lower-cased container keys; a Matroska file holds named tags in
-//! whatever case it was given, plus a title that is not a tag at all.
-//!
-//! The rules, each of them measured against ffprobe, mpv, mediainfo and VLC
-//! rather than read off the specification:
-//!
-//! - Names differing only in case are one key. The last in the file is the
-//!   one shown, as ffprobe shows it, and the others are removed on write:
-//!   mpv joins them and mediainfo lists them, so leaving them is leaving
-//!   three readers with three answers.
-//! - The title is `Info\Title`. A `TITLE` tag is read when there is no
-//!   other, and removed on write, because a file with both shows its title
-//!   twice in mpv even when they agree.
-//! - A key is written under the name the file already uses for it, and in
-//!   upper case when it is new, which is what ffmpeg does to an MP4's keys
-//!   when it converts one.
+//! Frontload owns the spelling, segment title and property rules used by
+//! edits and conversions. Retain the original projection and placement
+//! under test for comparison during the migration.
 
 use anyhow::{anyhow, Result};
 #[cfg(test)]
@@ -26,14 +10,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 #[cfg(test)]
-use fastmkv::Kind;
-use fastmkv::{Mkv, Padding};
+use fastmkv::{Kind, Mkv};
 
 #[cfg(test)]
 use crate::model::schema::JUNK_KEYS;
 #[cfg(test)]
 use crate::model::value::Value;
 
+#[cfg(test)]
 use frontload::metadata::tagform::MKV_PROPERTIES as XMP_NAMES;
 
 /// By the EBML magic, not the extension, for the same reason the MP4
@@ -113,6 +97,7 @@ impl Route {
 }
 
 /// Every spelling of `key` among the global tags, in file order.
+#[cfg(test)]
 fn spellings(mkv: &Mkv, key: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (name, _) in mkv.global() {
@@ -124,6 +109,7 @@ fn spellings(mkv: &Mkv, key: &str) -> Vec<String> {
 }
 
 /// One key, one value, one spelling. An empty value removes the key.
+#[cfg(test)]
 fn put(mkv: &mut Mkv, key: &str, new_name: &str, value: &str) -> fastmkv::Result<()> {
     let mut names = spellings(mkv, key);
     let name = names.pop().unwrap_or_else(|| new_name.to_string());
@@ -136,6 +122,7 @@ fn put(mkv: &mut Mkv, key: &str, new_name: &str, value: &str) -> fastmkv::Result
     }
 }
 
+#[cfg(test)]
 fn stage(
     mkv: &mut Mkv,
     atoms: &[(String, String)],
@@ -224,26 +211,6 @@ pub(super) fn legacy_route(
     let mut mkv = fastmkv::open(path)?;
     stage(&mut mkv, atoms, xmp)?;
     decide(&mkv, pad)
-}
-
-/// Stage the plan and write a re-seated copy to `tmp`, whatever room the
-/// file has. For a file that has just been made, where the copy is the
-/// point: it leaves with its tags at the front and padding after them.
-pub fn seat(
-    path: &Path,
-    tmp: &Path,
-    atoms: &[(String, String)],
-    xmp: &[(String, Vec<String>)],
-) -> Result<()> {
-    let mut mkv = fastmkv::open(path).map_err(|e| anyhow!("{e}"))?;
-    stage(&mut mkv, atoms, xmp).map_err(|e| anyhow!("{e}"))?;
-    mkv.reseat(tmp, Padding::default())
-        .map_err(|e| anyhow!("{e}"))
-}
-
-/// Whether a plan's XMP tag has a name in this container.
-pub fn carries_xmp(tag: &str) -> bool {
-    XMP_NAMES.iter().any(|(t, _)| *t == tag)
 }
 
 #[cfg(test)]

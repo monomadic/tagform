@@ -1207,6 +1207,45 @@ fn an_mp4_becomes_a_matroska_file() {
     assert!(again.contains("already exists"), "{again}");
 }
 
+/// A new source revision invalidates both the metadata mapping and consent
+/// to any losses. A destination created while muxing belongs to its creator.
+#[test]
+fn conversion_checks_both_paths_at_publication() {
+    let dir = workspace("conversion-race");
+    let path = tagged(&dir, "source.mp4");
+    let dest = path.with_extension("mkv");
+    for replace_source in [true, false] {
+        let tags = probe::probe(&path).unwrap();
+        let metadata =
+            frontload::metadata::tagform::MatroskaConversion::new(&tags.atoms, &tags.xmp);
+        let streams = write::carried(&path);
+        let mut reached = false;
+        let result = write::to_matroska(&tags, &dest, &streams.kept, &metadata, &mut |step| {
+            if step.label == "finishing" {
+                reached = true;
+                if replace_source {
+                    let other = dir.join("other.mp4");
+                    std::fs::copy(&path, &other).unwrap();
+                    std::fs::rename(other, &path).unwrap();
+                } else {
+                    std::fs::write(&dest, b"another writer").unwrap();
+                }
+            }
+        });
+        assert!(reached && result.is_err(), "{result:?}");
+        if replace_source {
+            assert!(matches!(result, Err(write::WriteError::Changed)));
+            assert!(!dest.exists());
+        } else {
+            assert_eq!(std::fs::read(&dest).unwrap(), b"another writer");
+        }
+        assert!(std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with('.')));
+    }
+}
+
 /// What a Matroska file cannot hold is said, and is a refusal until the
 /// loss is accepted.
 #[test]

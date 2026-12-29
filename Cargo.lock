@@ -674,7 +674,7 @@ version = "0.1.0"
 [[package]]
 name = "fastmkv"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=7c48ae374e8791261a5f55aac2905db0a9289753#7c48ae374e8791261a5f55aac2905db0a9289753"
+source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 
 [[package]]
 name = "fastrand"
@@ -761,10 +761,10 @@ dependencies = [
 [[package]]
 name = "frontload"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=7c48ae374e8791261a5f55aac2905db0a9289753#7c48ae374e8791261a5f55aac2905db0a9289753"
+source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 dependencies = [
  "blake3",
- "fastmkv 0.1.0 (git+https://github.com/monomadic/frontload?rev=7c48ae374e8791261a5f55aac2905db0a9289753)",
+ "fastmkv 0.1.0 (git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106)",
  "frontload-containers",
  "moover",
  "mp4tags",
@@ -777,7 +777,7 @@ dependencies = [
 [[package]]
 name = "frontload-containers"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=7c48ae374e8791261a5f55aac2905db0a9289753#7c48ae374e8791261a5f55aac2905db0a9289753"
+source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1363,7 +1363,7 @@ dependencies = [
 [[package]]
 name = "moover"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=7c48ae374e8791261a5f55aac2905db0a9289753#7c48ae374e8791261a5f55aac2905db0a9289753"
+source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 dependencies = [
  "mp4-atom",
 ]
@@ -1404,7 +1404,7 @@ dependencies = [
 [[package]]
 name = "mp4tags"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=7c48ae374e8791261a5f55aac2905db0a9289753#7c48ae374e8791261a5f55aac2905db0a9289753"
+source = "git+https://github.com/monomadic/frontload?rev=6f67148abed788ba932485002d466fc184622106#6f67148abed788ba932485002d466fc184622106"
 dependencies = [
  "anyhow",
  "mp4box",

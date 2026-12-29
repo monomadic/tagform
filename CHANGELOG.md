@@ -19,6 +19,7 @@ in `AGENTS.md`.
 
 ### Changed
 
+- `convert` checks the segment title, chapters and source revision before publishing, and lists custom keys that conflict with reserved Matroska fields under `--lossy`.
 - Staged writes now verify packets and untouched metadata before replacement and refuse to overwrite a file that changed during the write.
 - Partially readable Matroska files now show a read-only warning. You can copy recovered fields from them, but writes and clone dry runs targeting them are refused.
 
@@ -28,6 +29,7 @@ in `AGENTS.md`.
 
 ### Fixed
 
+- `clone --only=actors` updates an existing XMP cast while preserving a separate Artist. Cloning a cast also leaves a target-only Artist intact.
 - Rename after writing a file opened by its bare filename now reports the successful move and follows the new name.
 - MP4 and MOV files with ambiguous metadata tables or conflicting copies of a key open read only, so a write cannot silently pick one copy.
 - Preview and save now stop for pending Frontload recovery, and Matroska previews refuse XMP properties with no tag mapping.

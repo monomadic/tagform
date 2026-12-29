@@ -117,12 +117,13 @@ could only be read in part. Even an empty list of differences then covers
 only the records the reader could reach. Repeat restores skip unchanged
 copies.
 
-`clone` is for scripts that make a new file from an old one: an interpolated
-or re-encoded copy comes out of ffmpeg without the original's tags. It goes
-through the same planned, verified write as the form, copies every field the
-source has (or only the ones `--only` names, by id or label), and leaves alone
-anything the source lacks. `--dry-run` prints the plan; `clone --help` has the
-rest.
+`clone` copies field values onto existing targets through the same verified
+write as the form. `--only` accepts field IDs, labels and custom keys. Try
+`tagform clone --dry-run --only=actors original.mp4 edit.mov edit.mkv`
+to see the changes for each file. The clone keeps an independent Artist and
+updates any existing XMP cast. Missing source values leave target fields
+alone. Unclaimed reverse-DNS keys such as camera and pairing identifiers
+stay on their original files. A repeat skips targets that already match.
 
 Inside the form: `j`/`k` move, `enter` edits, `h`/`l` step a set or nudge a
 rating, `w` writes, `?` shows every key. That is enough to start.
@@ -433,10 +434,16 @@ placement within that copy.
 | off | no room | puts the tags at the end |
 
 **Making one.** `tagform convert clip.mp4` writes `clip.mkv` beside the
-source and leaves the source alone. Streams are copied, not re-encoded; tags
-are carried over, including the ones an MP4 keeps in XMP. What Matroska
-cannot hold — an MP4's subtitles, timecode and timed-metadata tracks, cover
-art — is listed and refused unless `--lossy` accepts it.
+original and keeps the source. FFmpeg copies video, audio and chapters.
+Frontload maps fields to Matroska, including one segment title and
+dedicated location tags for IPTC properties such as city and country.
+Tagform checks the chapter titles and times, streams and tags before
+publishing. A changed source or an existing destination stops the job.
+
+Use `tagform convert --dry-run --lossy clip.mp4` to review what would be
+left out. Subtitles, timecode, timed metadata, cover art, unmapped XMP,
+unclaimed reverse-DNS keys and custom keys that collide with a reserved
+Matroska field require explicit `--lossy` consent.
 
 A file fastmkv will not edit — a stream capture with no sizes recorded, say —
 is still shown. A write to it fails with the reason and leaves it untouched;

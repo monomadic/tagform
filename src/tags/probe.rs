@@ -46,11 +46,7 @@ impl FileTags {
     /// row keys `plan::build` takes, so a staged edit can be compared with
     /// what it would replace.
     pub fn row(&self, key: &str) -> Option<Value> {
-        match key.split_once(':') {
-            Some(("xmp", tag)) => self.xmp.get(tag).cloned(),
-            Some((_, k)) => self.atoms.get(k).cloned(),
-            None => crate::model::schema::field_by_id(key).and_then(|def| self.lookup(def)),
-        }
+        tagform::row(key, &self.atoms, &self.xmp)
     }
 
     /// Where the two readers disagree. Surfaced rather than silently resolved,

@@ -124,10 +124,10 @@ impl FilePlan {
     }
 }
 
+pub use frontload::metadata::tagform::conflicts;
 use frontload::metadata::tagform::{self, Conflict};
 #[cfg(test)]
-use frontload::metadata::xmp_values;
-pub use frontload::metadata::{atom_text, tagform::conflicts};
+use frontload::metadata::{atom_text, xmp_values};
 
 /// Resolve IDs to labels here so that Frontload stays independent of the form.
 pub fn describe(conflict: &Conflict) -> String {

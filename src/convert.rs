@@ -14,15 +14,12 @@
 //! write path is built to prevent.
 
 use anyhow::{bail, Result};
-use std::collections::BTreeMap;
+use frontload::metadata::tagform::{MatroskaConversion, MetadataLoss};
 use std::path::{Path, PathBuf};
 
-use crate::clone::{device_key, name, source_rows, untangle};
-use crate::model::schema::claimed_atom_keys;
-use crate::model::value::Value;
+use crate::clone::name;
 use crate::tags::mkv;
-use crate::tags::plan::{self, atom_text};
-use crate::tags::probe::{probe, FileTags};
+use crate::tags::probe::probe;
 use crate::tags::write::{self, WriteError};
 
 pub const USAGE: &str = "\
@@ -37,13 +34,12 @@ source is left as it is.
   -n, --dry-run    say what would be carried and what would not; write nothing
   -h, --help       show this message
 
-Carried: video and audio streams, chapters, every field that has a value,
-and every other tag that is plain text.
+Carries video and audio streams, chapters, populated fields and compatible
+custom text tags.
 
-Not carried, and so refused without --lossy: subtitle streams (an MP4's can
-only be converted, not copied), timecode and timed-metadata tracks, cover
-art, XMP tags no field claims, and reverse-DNS keys other than the
-coordinates.
+Use --lossy to leave behind subtitles, timecode, timed metadata, cover art,
+unmapped XMP properties, unclaimed reverse-DNS keys and custom tags whose
+names Matroska reserves for mapped fields. The command lists each loss.
 
 Exit: 0 every file converted, 1 a file failed or was refused, 2 bad
 arguments, 3 the only failures were lack of space.";
@@ -84,23 +80,6 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Opts>> {
     }))
 }
 
-/// The tags a Matroska file has no way to hold, one line each.
-fn lost_tags(src: &FileTags, rows: &BTreeMap<String, Value>) -> Vec<String> {
-    let claimed = claimed_atom_keys();
-    let mut lost: Vec<String> = src
-        .atoms
-        .keys()
-        .filter(|k| device_key(k) && !claimed.contains(&k.as_str()))
-        .map(|k| format!("key {k}"))
-        .collect();
-    lost.extend(
-        rows.keys()
-            .filter_map(|k| k.strip_prefix("xmp:"))
-            .map(|t| format!("XMP tag {t}")),
-    );
-    lost
-}
-
 #[derive(Debug)]
 pub struct Outcome {
     pub dest: PathBuf,
@@ -119,37 +98,21 @@ pub fn convert(src: &Path, lossy: bool, dry_run: bool) -> Result<Outcome, WriteE
         return Err(fail(anyhow::anyhow!("{} already exists", dest.display())));
     }
     let tags = probe(src).map_err(fail)?;
-    let all = source_rows(&tags);
-    let rows = untangle(all.clone(), &all);
+    let metadata = MatroskaConversion::new(&tags.atoms, &tags.xmp);
     let streams = write::carried(src);
     if streams.kept.is_empty() {
         return Err(fail(anyhow::anyhow!("no video or audio stream to carry")));
     }
 
-    let mut lost = streams.lost.clone();
-    lost.extend(lost_tags(&tags, &rows));
-    // Planned against a file with no tags at all, which is what ffmpeg is
-    // about to make: every row is a change.
-    let blank = FileTags {
-        fingerprint: None,
-        path: dest.clone(),
-        atoms: BTreeMap::new(),
-        xmp: BTreeMap::new(),
-    };
-    let staged: BTreeMap<String, Value> = rows
-        .iter()
-        .filter(|(k, v)| !k.starts_with("xmp:") && !atom_text(v).is_empty())
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let (atoms, xmp) = plan::keys(&blank, &staged);
-    let xmp: Vec<_> = xmp
-        .into_iter()
-        .filter(|(t, _)| mkv::carries_xmp(t))
-        .collect();
-
+    let mut lost = streams.lost;
+    lost.extend(metadata.losses.iter().map(|loss| match loss {
+        MetadataLoss::DeviceKey(key) => format!("key {key}"),
+        MetadataLoss::Xmp(tag) => format!("XMP tag {tag}"),
+        MetadataLoss::ReservedKey(key) => format!("key {key} (reserved Matroska field)"),
+    }));
     let outcome = Outcome {
         dest: dest.clone(),
-        carried: staged.keys().map(|k| name(k)).collect(),
+        carried: metadata.carried.iter().map(|k| name(k)).collect(),
         lost,
     };
     if !outcome.lost.is_empty() && !lossy {
@@ -161,7 +124,7 @@ pub fn convert(src: &Path, lossy: bool, dry_run: bool) -> Result<Outcome, WriteE
     if dry_run {
         return Ok(outcome);
     }
-    write::to_matroska(src, &dest, &streams.kept, &atoms, &xmp, &mut |_| {})?;
+    write::to_matroska(&tags, &dest, &streams.kept, &metadata, &mut |_| {})?;
     Ok(outcome)
 }
 
