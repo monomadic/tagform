@@ -78,6 +78,7 @@ tagform show/*.mp4               # open a batch — bulk edit mode
 tagform --print-json clip.mp4    # what tagform sees, as JSON
 tagform --print-schema           # every field and the keys it reads/writes
 tagform diff orig.mp4 copy.mp4   # compare stored metadata bytes
+tagform restore orig.mkv copy.mkv # restore original Matroska tag groups
 tagform clone orig.mp4 copy.mp4  # copy one file's tags onto others, headless
 tagform clone --only="title, tags" orig.mp4 *.interp.mp4
 tagform convert clip.mp4         # a Matroska copy beside it, tags and all
@@ -93,6 +94,28 @@ tags and Matroska segment titles. It does not verify media packets.
 Exit 0 means a complete match, 1 means differences, and 2 means incomplete
 coverage or an error. On a damaged MKV, the index may still point to readable
 tags. The command shows those differences and exits 2 if the full scan failed.
+
+Use `restore` on an **existing Matroska copy**. For example, if the diff
+lists `Segment/Tags[0]/Tag[0]/SimpleTag:ENCODER[0]`, select its parent group.
+
+```sh
+tagform diff damaged.mkv repaired.mkv
+tagform restore --group 'Segment/Tags[0]/Tag[0]' damaged.mkv repaired.mkv
+```
+
+Repeat `--group` to include more groups. The segment title uses
+`Segment/Info[0]/Title[0]`. Omitting the option requests all differing
+source groups. A group replaces the same slot in the copy or appends at
+the next slot. Targets and nested tags travel together. A destination-only
+record inside a selected group, a missing track UID, an unverifiable
+duration or an unsupported target stops the entire write. Chapter,
+edition and attachment references currently require separate review.
+
+After a successful write, the command prints the remaining diff and uses
+its exit codes. **Exit 2 can follow a successful restore** when the original
+could only be read in part. Even an empty list of differences then covers
+only the records the reader could reach. Repeat restores skip unchanged
+copies.
 
 `clone` is for scripts that make a new file from an old one: an interpolated
 or re-encoded copy comes out of ffmpeg without the original's tags. It goes
@@ -362,6 +385,14 @@ the container that adds keys while keeping both. ffmpeg remains the fallback
 for the layouts the native writer declines. There is deliberately **no flag
 to override the choice** — every such flag is a flag that lets you destroy XMP.
 
+Frontload locks each original and stages native rewrites and remuxes in a
+private sibling directory. Tagform runs any XMP step on that same copy.
+Publication checks the final values, untouched records, packet contents,
+timing and source identity, then preserves the original mode and modification
+time. A failed check stops that job without switching writers. The single
+ExifTool in-place command stays separate to retain the inode and extended
+attributes. It has no rollback if ExifTool fails mid-write.
+
 ## Matroska
 
 `.mkv` files are recognised by their contents, not their extension, and are
@@ -390,8 +421,9 @@ edit that grows them would have to put them at the end of the file, where a
 reader on a slow link needs a second request to find them. With `F` on, the
 first write to such a file re-seats it instead: a copy with the metadata at
 the front and a few kilobytes of room after it. Every cluster is copied byte
-for byte, so this is a copy, not a remux. After that an edit costs kilobytes
-and the file does not change size.
+for byte. With enough room the edit changes only a small part of the
+staged copy. Verification still reads the media packets. The table describes
+placement within that copy.
 
 | `F` | File | A write |
 |---|---|---|

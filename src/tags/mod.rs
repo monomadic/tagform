@@ -4,6 +4,7 @@ pub mod atoms;
 #[cfg(test)]
 mod fixtures;
 pub mod mkv;
+#[cfg(test)]
 pub mod native;
 pub mod plan;
 pub mod probe;

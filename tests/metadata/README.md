@@ -53,3 +53,17 @@ The movie preview test compares 32 choices across four files, four edits
 and both faststart settings. The replay also creates a movie with two
 `quality` keys on a disposable copy. It must open read only and refuse
 edits. Inspect `ambiguous.png` and `plan-off.png` alongside the M1 captures.
+
+The M5 replay uses the intact pre-damage `complete.mkv` as an independent
+reference. After the field clone, restoring just the file group must leave the
+track duration absent. Restoring the remainder must still warn about the
+damaged input. The complete reference must then match byte for byte and a
+repeat must retain the inode. With `--capture`, inspect `queued.png` for both
+filenames with the merged tags and `stale.png` for a single failed job after
+one input changed at confirmation. All writes use temporary generated media.
+
+The fixture suite also exercises XMP failure, packet and opaque-record
+corruption, artwork loss, stale publication, mode and modification time.
+It checks the in-place inode and extended attributes on macOS. The synthetic
+MOV uses an opaque timed track with a `mebx` sample entry and a vendor UUID.
+The low-space test injects the available capacity at the preflight check.

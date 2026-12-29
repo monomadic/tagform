@@ -1444,3 +1444,201 @@ fn ambiguous_movie_tables_are_readable_but_not_writable() {
     }
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
+
+fn no_stages(dir: &Path) {
+    assert!(std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .all(|e| !e.file_name().to_string_lossy().starts_with(".frontload-")));
+}
+
+#[test]
+fn replacing_a_revision_during_verification_cancels_publication() {
+    let dir = workspace("late-change");
+    for path in [tagged(&dir, "clip.mp4"), matroska(&dir, "clip.mkv")] {
+        let tags = probe::probe(&path).unwrap();
+        let plan = plan::build(&tags, &staged(&[("origin", "Camera")]), true);
+        let mut swapped = false;
+        let result = write::execute(&plan, &tags.xmp, &mut |step| {
+            if step.label == "replacing the original" {
+                let replacement = dir.join("replacement");
+                std::fs::write(&replacement, b"another writer").unwrap();
+                std::fs::rename(replacement, &path).unwrap();
+                swapped = true;
+            }
+        });
+        assert!(swapped && result.is_err(), "{result:?}");
+        assert_eq!(std::fs::read(path).unwrap(), b"another writer");
+        no_stages(&dir);
+    }
+}
+
+#[test]
+fn mixed_provider_failure_discards_the_atom_edit_and_retains_attributes() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = workspace("mixed-failure");
+    let path = tagged(&dir, "mixed.mp4");
+    let tags = probe::probe(&path).unwrap();
+    let mut plan = plan::build(&tags, &staged(&[("origin", "Camera")]), false);
+    assert_eq!(plan.writer, Writer::Native);
+    plan.xmp
+        .push(("XMP-invalid:UnknownTag".into(), vec!["no".into()]));
+    let before = std::fs::read(&path).unwrap();
+    let m = path.metadata().unwrap();
+    let mut steps = vec![];
+    let err = write::execute(&plan, &tags.xmp, &mut |s| steps.push(s.label)).unwrap_err();
+    assert!(
+        steps.contains(&"writing XMP") && !steps.contains(&"replacing the original"),
+        "{steps:?}: {err}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let after = path.metadata().unwrap();
+    assert_eq!(after.ino(), m.ino());
+    assert_eq!(after.mode(), m.mode());
+    assert_eq!(after.modified().unwrap(), m.modified().unwrap());
+    no_stages(&dir);
+}
+
+#[test]
+fn failed_packet_or_opaque_record_verification_discards_the_stage() {
+    let dir = workspace("corrupt-stage");
+    let path = tagged(&dir, "source.mp4");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"\x00\x00\x00\x20uuid0123456789abcdefvendor42");
+    std::fs::write(&path, &bytes).unwrap();
+    let tags = probe::probe(&path).unwrap();
+    for needle in [b"vendor42".as_slice(), b"mdat"] {
+        let tx = tags
+            .fingerprint
+            .as_ref()
+            .unwrap()
+            .begin_edit(&path)
+            .unwrap();
+        let mut bad = bytes.clone();
+        let pos = bad.windows(needle.len()).position(|b| b == needle).unwrap();
+        bad[pos + if needle == b"mdat" { 256 } else { 0 }] ^= 1;
+        std::fs::write(tx.output(), bad).unwrap();
+        let e = tx.publish(&[], &[], false).unwrap_err().to_string();
+        assert!(
+            e.contains("verification failed") || e.contains("unexpected metadata change"),
+            "{e}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        no_stages(&dir);
+    }
+}
+
+#[test]
+fn staged_edits_keep_mode_mtime_and_unrelated_xmp() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = workspace("attributes");
+    let movie = tagged(&dir, "attrs.mp4");
+    exiftool(&["-XMP-dc:Rights=Unrelated", "--", movie.to_str().unwrap()]);
+    for path in [movie, matroska(&dir, "attrs.mkv")] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let before = path.metadata().unwrap();
+        let edits = staged(&[("origin", "Camera"), ("location_place", "Harbour")]);
+        let (writer, r) = write_it(&path, &edits, true);
+        r.unwrap();
+        let after = path.metadata().unwrap();
+        assert_eq!(before.mode(), after.mode());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        if writer == Writer::Native {
+            assert_eq!(
+                probe::probe(&path).unwrap().xmp["XMP-dc:Rights"],
+                Value::text("Unrelated")
+            );
+        }
+        no_stages(&dir);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn exiftool_keeps_the_inode_and_extended_attributes() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = workspace("inode");
+    let path = tagged(&dir, "in-place.mp4");
+    let key = "org.tagform.fixture";
+    assert!(Command::new("xattr")
+        .args(["-w", key, "retained", "--"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let inode = path.metadata().unwrap().ino();
+    let (writer, r) = write_it(&path, &staged(&[("title", "Updated")]), false);
+    assert_eq!(writer, Writer::Exiftool);
+    r.unwrap();
+    assert_eq!(path.metadata().unwrap().ino(), inode);
+    let value = Command::new("xattr")
+        .args(["-p", key, "--"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(value.stdout).unwrap().trim(), "retained");
+}
+
+/// Synthetic phone-style timed track. The packet stays opaque. Give the
+/// muxer's timecode track a metadata handler and a boxed metadata sample
+/// entry so the test catches any attempt to send it through a remux.
+#[test]
+fn a_native_movie_edit_keeps_timed_metadata_and_a_vendor_uuid() {
+    let dir = workspace("timed");
+    let path = generate(
+        &dir,
+        "phone.mov",
+        &[
+            "-movflags",
+            "+use_metadata_tags",
+            "-metadata",
+            "title=Clip",
+            "-timecode",
+            "01:00:00:00",
+        ],
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.windows(4).rposition(|w| w == b"tmcd").unwrap();
+    bytes[last..last + 4].copy_from_slice(b"mebx");
+    let handler = bytes.windows(8).position(|w| w == b"mhlrtmcd").unwrap() + 4;
+    bytes[handler..handler + 4].copy_from_slice(b"meta");
+    let vendor = b"\x00\x00\x00\x20uuid0123456789abcdefvendor42";
+    bytes.extend_from_slice(vendor);
+    std::fs::write(&path, bytes).unwrap();
+    let packets = frontload::verify::packets(&path).unwrap();
+    assert_eq!(packets.len(), 3);
+    assert!(!packets[2].packets.is_empty());
+    let (writer, r) = write_it(&path, &staged(&[("origin", "Camera")]), true);
+    assert_eq!(writer, Writer::Native);
+    r.unwrap();
+    let after = std::fs::read(&path).unwrap();
+    assert!(after.windows(vendor.len()).any(|w| w == vendor));
+    assert!(after.windows(4).any(|w| w == b"mebx"));
+    let after = frontload::verify::packets(&path).unwrap();
+    assert!(after[2]
+        .packets
+        .iter()
+        .map(|p| (p.hash, p.pts_ns))
+        .eq(packets[2].packets.iter().map(|p| (p.hash, p.pts_ns))));
+}
+
+/// A compatibility remux cannot reproduce an ilst cover in mdta. Refuse
+/// its output even when the requested textual edit was successful.
+#[test]
+fn artwork_loss_is_refused_before_replacement() {
+    let dir = workspace("cover");
+    let path = generate(&dir, "art.mp4", &["-metadata", "title=Clip"]);
+    let art = dir.join("art.png");
+    image::RgbImage::new(8, 8).save(&art).unwrap();
+    exiftool(&[
+        &format!("-ItemList:CoverArt<={}", art.display()),
+        "--",
+        path.to_str().unwrap(),
+    ]);
+    let before = std::fs::read(&path).unwrap();
+    assert!(before.windows(4).any(|w| w == b"covr"));
+    let (_, r) = write_it(&path, &staged(&[("origin", "Camera")]), false);
+    assert!(r.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    no_stages(&dir);
+}

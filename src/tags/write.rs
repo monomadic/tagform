@@ -1,10 +1,8 @@
 //! Executing a plan (DESIGN §9.2, §9.3).
 //!
-//! The rule the whole module is built around: the original file is never
-//! modified until a verified replacement exists. A remux writes to a sibling
-//! temp, proves the result carries the same duration, the tags that were asked
-//! for, and the requested layout, and only then renames over the original. A
-//! failure anywhere leaves the original untouched.
+//! Frontload locks and verifies staged edits. Run external providers on
+//! the same private copy before publication. The single ExifTool in-place
+//! operation stays isolated to retain the original inode (DESIGN §9.3.3).
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::BTreeMap;
@@ -14,10 +12,10 @@ use std::process::{Command, Stdio};
 use crate::model::value::Value;
 use crate::tags::atoms;
 use crate::tags::mkv;
-use crate::tags::native;
 use crate::tags::plan::{exiftool_name, junk_clears, FilePlan, Writer};
 use crate::tags::probe;
 use crate::tags::rename::NAME_MAX;
+use frontload::metadata::tagform::Transaction;
 
 /// What a remux has to reproduce exactly: one entry per stream the file
 /// carries, so the result can be checked against the source rather than hoped
@@ -242,7 +240,7 @@ pub fn execute(
     }
     match plan.writer {
         Writer::Exiftool => in_place(plan, on),
-        Writer::Native => native_write(plan, on),
+        Writer::Native => native_write(plan, xmp_snapshot, on),
         Writer::Ffmpeg => remux(plan, None, on),
         Writer::TwoPass => remux(plan, Some(xmp_snapshot), on),
         Writer::Matroska => matroska(plan, on),
@@ -384,46 +382,67 @@ pub fn to_matroska(
 }
 
 // ---------------------------------------------------------------------------
-// matroska
+// verified edits
 // ---------------------------------------------------------------------------
 
-/// The same sequence as every other writer -- sibling temp, verify, rename
-/// -- around a backend that shares nothing with them (DESIGN §9.6).
+fn shared_error(error: frontload::Cause) -> WriteError {
+    WriteError::Failed(anyhow::Error::from_boxed(error))
+}
+
+fn source(plan: &FilePlan) -> Result<&probe::Fingerprint, WriteError> {
+    plan.fingerprint
+        .as_ref()
+        .ok_or_else(|| WriteError::Failed(anyhow!("missing file identity")))
+}
+
+fn begin(plan: &FilePlan) -> Result<Transaction, WriteError> {
+    let path = &plan.path;
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let size = path
+        .metadata()
+        .map_err(|e| WriteError::Failed(e.into()))?
+        .len();
+    check_space(size, atoms::free_bytes(dir))?;
+    source(plan)?.begin_edit(path).map_err(shared_error)
+}
+
+fn check_space(size: u64, available: Option<u64>) -> Result<(), WriteError> {
+    let need = size.saturating_add(HEADROOM);
+    if let Some(avail) = available.filter(|&avail| avail < need) {
+        return Err(WriteError::NoSpace { need, avail });
+    }
+    Ok(())
+}
+
 fn matroska(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     step(on, "preparing", 0.0);
     let path = &plan.path;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let need = size + HEADROOM;
-    if let Some(avail) = atoms::free_bytes(dir) {
-        if avail < need {
-            return Err(WriteError::NoSpace { need, avail });
-        }
-    }
-
+    let tx = begin(plan)?;
     let shapes = probe_streams(path);
-    let tmp = fresh_temp(path).map_err(WriteError::Failed)?;
-    let _guard = TempGuard(tmp.clone());
+    let tmp = tx.output();
 
     step(on, "writing tags", 0.10);
-    let done = mkv::write(path, &tmp, &plan.atoms, &plan.xmp, plan.faststart)
-        .map_err(WriteError::Failed)?;
-    if done.is_none() {
+    if !tx
+        .matroska(source(plan)?, &plan.atoms, &plan.xmp, plan.faststart)
+        .map_err(shared_error)?
+    {
         return Ok(());
     }
 
     step(on, "verifying", REMUX_SHARE);
-    verify_duration(path, &tmp).map_err(WriteError::Failed)?;
-    verify_streams(&shapes, &tmp).map_err(WriteError::Failed)?;
-    verify_atoms(&tmp, &plan.atoms).map_err(WriteError::Failed)?;
+    verify_duration(path, tmp).map_err(WriteError::Failed)?;
+    verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
+    verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
     if !plan.xmp.is_empty() {
-        verify_xmp(&tmp, &plan.xmp).map_err(WriteError::Failed)?;
+        verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
     }
 
     step(on, "replacing the original", 0.97);
-    swap(&tmp, path).map_err(WriteError::Failed)?;
-    std::mem::forget(_guard);
-    Ok(())
+    tx.publish(&plan.atoms, &plan.xmp, false)
+        .map_err(shared_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -450,11 +469,15 @@ fn in_place(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     args.push("--".into());
     args.push(plan.path.to_string_lossy().into_owned());
 
+    let _lock = source(plan)?
+        .lock_in_place(&plan.path)
+        .map_err(shared_error)?;
     let before = mtime(&plan.path);
-    run("exiftool", &args).map_err(WriteError::Failed)?;
+    let result = run("exiftool", &args);
     if let Some(t) = before {
         restore_mtime(&plan.path, t);
     }
+    result.map_err(WriteError::Failed)?;
     step(on, "verifying", 0.7);
     verify_atoms(&plan.path, &plan.atoms).map_err(WriteError::Failed)?;
     // The other writers verify their XMP; this one used to check only the
@@ -486,37 +509,18 @@ fn xmp_args(xmp: &[(String, Vec<String>)]) -> Vec<String> {
 // native container rewrite
 // ---------------------------------------------------------------------------
 
-/// Rebuild the container with the new tags, keeping every track and the XMP
-/// (DESIGN §9.5). Structurally the same shape as the remux -- sibling temp,
-/// verify, rename -- and deliberately so: the safety comes from that sequence,
-/// not from the writer.
-///
-/// The XMP snapshot the two-pass path needs has no counterpart here. Nothing
-/// destroyed the file's XMP, so only the tags the user actually edited are
-/// written back.
-fn native_write(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
+/// Only edited properties go to ExifTool. Verify the rest against the
+/// opening snapshot after the last provider has finished (DESIGN §9.5).
+fn native_write(
+    plan: &FilePlan,
+    snapshot: &BTreeMap<String, Value>,
+    on: OnStep<'_>,
+) -> Result<(), WriteError> {
     step(on, "preparing", 0.0);
     let path = &plan.path;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let need = size + HEADROOM;
-    if let Some(avail) = atoms::free_bytes(dir) {
-        if avail < need {
-            return Err(WriteError::NoSpace { need, avail });
-        }
-    }
-
-    let survey = native::survey(path)
-        .map_err(WriteError::Failed)?
-        .ok_or_else(|| {
-            WriteError::Failed(anyhow!(
-                "this file's layout is not one the native writer handles; this is a planning bug"
-            ))
-        })?;
-
+    let tx = begin(plan)?;
     let shapes = probe_streams(path);
-    let tmp = fresh_temp(path).map_err(WriteError::Failed)?;
-    let _guard = TempGuard(tmp.clone());
+    let tmp = tx.output();
 
     // Junk keys are cleared here as they are on a remux: this writer does not
     // create them, but a file that has been through ffmpeg carries them
@@ -525,20 +529,7 @@ fn native_write(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     writes.extend(plan.atoms.iter().cloned());
 
     step(on, "rewriting the container", 0.10);
-    native::rewrite(path, &tmp, &survey, &writes, plan.faststart).map_err(WriteError::Failed)?;
-
-    step(on, "verifying", REMUX_SHARE);
-    verify_duration(path, &tmp).map_err(WriteError::Failed)?;
-    verify_streams(&shapes, &tmp).map_err(WriteError::Failed)?;
-    verify_atoms(&tmp, &plan.atoms).map_err(WriteError::Failed)?;
-    if plan.faststart {
-        let l = atoms::layout(&tmp);
-        if !l.is_faststart() {
-            return Err(WriteError::Failed(anyhow!(
-                "the rewrite did not come out faststart (got {l:?})"
-            )));
-        }
-    }
+    tx.movie(&writes, plan.faststart).map_err(shared_error)?;
 
     if !plan.xmp.is_empty() {
         step(on, "writing XMP", 0.90);
@@ -552,13 +543,27 @@ fn native_write(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
         a.push("--".into());
         a.push(tmp.to_string_lossy().into_owned());
         run("exiftool", &a).map_err(WriteError::Failed)?;
-        verify_xmp(&tmp, &plan.xmp).map_err(WriteError::Failed)?;
+        verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
     }
 
+    step(on, "verifying", 0.94);
+    verify_duration(path, tmp).map_err(WriteError::Failed)?;
+    verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
+    verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
+    if plan.faststart {
+        let l = atoms::layout(tmp);
+        if !l.is_faststart() {
+            return Err(WriteError::Failed(anyhow!(
+                "the rewrite did not come out faststart (got {l:?})"
+            )));
+        }
+    }
+
+    if !plan.xmp.is_empty() {
+        verify_xmp(tmp, &merge_xmp(snapshot, &plan.xmp)).map_err(WriteError::Failed)?;
+    }
     step(on, "replacing the original", 0.97);
-    swap(&tmp, path).map_err(WriteError::Failed)?;
-    std::mem::forget(_guard);
-    Ok(())
+    tx.publish(&writes, &plan.xmp, false).map_err(shared_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -572,20 +577,8 @@ fn remux(
 ) -> Result<(), WriteError> {
     step(on, "preparing", 0.0);
     let path = &plan.path;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-
-    // Checked before ffmpeg runs, so a space problem is reported as itself
-    // rather than as a mysterious encoder failure ten seconds later.
-    let need = size + HEADROOM;
-    if let Some(avail) = atoms::free_bytes(dir) {
-        if avail < need {
-            return Err(WriteError::NoSpace { need, avail });
-        }
-    }
-
-    let tmp = fresh_temp(path).map_err(WriteError::Failed)?;
-    let _guard = TempGuard(tmp.clone());
+    let tx = begin(plan)?;
+    let tmp = tx.output();
 
     let mut args: Vec<String> = vec![
         "-hide_banner".into(),
@@ -641,20 +634,7 @@ fn remux(
     // the result is judged, so the original is only ever replaced by a file
     // that still knows when it was shot.
     if let Some(t) = atoms::times(path).filter(|t| t.creation != 0) {
-        atoms::restore_times(&tmp, t).map_err(WriteError::Failed)?;
-    }
-
-    step(on, "verifying", REMUX_SHARE);
-    verify_duration(path, &tmp).map_err(WriteError::Failed)?;
-    verify_streams(&shapes, &tmp).map_err(WriteError::Failed)?;
-    verify_atoms(&tmp, &plan.atoms).map_err(WriteError::Failed)?;
-    if plan.faststart {
-        let l = atoms::layout(&tmp);
-        if !l.is_faststart() {
-            return Err(WriteError::Failed(anyhow!(
-                "remux did not come out faststart (got {l:?})"
-            )));
-        }
+        atoms::restore_times(tmp, t).map_err(WriteError::Failed)?;
     }
 
     // The remux has destroyed whatever XMP the source carried; put it back
@@ -674,14 +654,30 @@ fn remux(
             a.push("--".into());
             a.push(tmp.to_string_lossy().into_owned());
             run("exiftool", &a).map_err(WriteError::Failed)?;
-            verify_xmp(&tmp, &merged).map_err(WriteError::Failed)?;
+            verify_xmp(tmp, &merged).map_err(WriteError::Failed)?;
         }
     }
 
+    step(on, "verifying", 0.94);
+    verify_duration(path, tmp).map_err(WriteError::Failed)?;
+    verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
+    verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
+    if plan.faststart {
+        let l = atoms::layout(tmp);
+        if !l.is_faststart() {
+            return Err(WriteError::Failed(anyhow!(
+                "remux did not come out faststart (got {l:?})"
+            )));
+        }
+    }
+
+    if !plan.xmp.is_empty() {
+        verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
+    }
     step(on, "replacing the original", 0.97);
-    swap(&tmp, path).map_err(WriteError::Failed)?;
-    std::mem::forget(_guard);
-    Ok(())
+    let mut writes = junk_clears();
+    writes.extend(plan.atoms.iter().cloned());
+    tx.publish(&writes, &plan.xmp, true).map_err(shared_error)
 }
 
 /// The muxer named outright, because letting ffmpeg infer one from the
@@ -769,27 +765,6 @@ fn crop(s: &str, max: usize) -> &str {
         end -= 1;
     }
     &s[..end]
-}
-
-/// The last step of every write path: the original is replaced only by a file
-/// that has already been verified.
-fn swap(tmp: &Path, path: &Path) -> Result<()> {
-    if let Some(t) = mtime(path) {
-        restore_mtime(tmp, t);
-    }
-    // The rename is atomic against a crash; the bytes behind it are not
-    // until they are synced. A power cut between the two would leave the
-    // original's name on a file whose tail was never written.
-    std::fs::File::open(tmp)
-        .and_then(|f| f.sync_all())
-        .with_context(|| format!("syncing {}", tmp.display()))?;
-    std::fs::rename(tmp, path).with_context(|| format!("replacing {}", path.display()))?;
-    // Then the directory entry. Best effort: not every filesystem lets a
-    // directory be synced, and the data above is already safe.
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
-    }
-    Ok(())
 }
 
 /// The staged edits win over the snapshot; everything else is restored as it was.
@@ -1100,6 +1075,16 @@ fn run(program: &str, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_space_blocks_staging_before_any_writer_runs() {
+        let need = 4096 + HEADROOM;
+        assert!(matches!(
+            check_space(4096, Some(need - 1)),
+            Err(WriteError::NoSpace { .. })
+        ));
+        assert!(check_space(4096, Some(need)).is_ok());
+    }
 
     #[test]
     fn temp_for_a_name_at_the_limit_still_fits() {

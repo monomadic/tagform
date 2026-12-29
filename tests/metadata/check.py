@@ -36,6 +36,14 @@ def screenshots(binary, work):
     env = dict(os.environ, HOME=str(work), COLS="106", ROWS="36")
     pair = ["ocean.mp4", "segment.mkv"]
     merge = ["j" * 10, "m", "w"]
+    # Work only on generated copies. The success case proves the new name
+    # came from the committed merge. The stale case changes one revision
+    # between the confirmation screen and Enter.
+    for src, title, dst in [("ocean.mp4", "Sea", "queued.mp4"), ("segment.mkv", "Bay", "queued.mkv")]:
+        flags = ["-movflags", "use_metadata_tags"] if dst.endswith(".mp4") else []
+        run(work, "ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0", "-c", "copy",
+            "-metadata", "category=Adult", "-metadata", "title=" + title, *flags, "--", dst)
+        (work / ("stale" + Path(src).suffix)).write_bytes((work / src).read_bytes())
     for name, files, keys, expected in [
         ("form", ["ocean.mp4"], [], "XMP title"),
         ("partial", ["damaged.mkv"], [], "Read only · damaged.mkv"),
@@ -43,13 +51,23 @@ def screenshots(binary, work):
         ("mixed", pair, [], "multiple values (2 files)"),
         ("plan", pair, merge, "sea, surf, sand"),
         ("plan-off", pair, ["F", *merge], "faststart/pad off"),
+        ("queued", ["queued.mp4", "queued.mkv"], ["j" * 9, "m", "r", "w", "\r", "", ""], "wrote 2 of 2"),
+        ("stale", ["stale.mp4", "stale.mkv"], [*merge, "\r", "", ""], "the file changed since it was opened"),
     ]:
-        run(work, sys.executable, scripts / "shot.py", name + ".json", json.dumps(keys),
+        driver = HERE / "stale.py" if name == "stale" else scripts / "shot.py"
+        run(work, sys.executable, "-B", driver, name + ".json", json.dumps(keys),
             binary, "--no-thumbnail", *files, env=env)
         grid = json.loads((work / (name + ".json")).read_text())
         screen = "\n".join("".join(cell[0] for cell in row) for row in grid)
         if expected not in screen or (name.startswith("plan") and "Write 2 files" not in screen):
             raise RuntimeError(f"{name} did not reach expected state\n{screen}")
+        if name == "queued":
+            for title, ext in [("Sea", "mp4"), ("Bay", "mkv")]:
+                if (work / ("queued." + ext)).exists() or not list(work.glob(title + " #sea #surf #sand*." + ext)):
+                    raise RuntimeError("Rename did not use the committed tags")
+        if name == "stale" and ("Wrote 1 of 2" not in screen or
+                                (work / "stale.mkv").read_bytes() != (work / "segment.mkv").read_bytes()):
+            raise RuntimeError("A stale job should fail independently")
         run(work, sys.executable, scripts / "render.py", name + ".json", name + ".svg")
         run(work, "rsvg-convert", name + ".svg", "-o", name + ".png")
 
@@ -87,8 +105,6 @@ def check(binary, work, capture):
     if ("tags fit" not in unpadded[0] or "copies the file" not in cases["restore"][0]
             or unpadded[1:] != cases["restore"][1:]):
         raise RuntimeError("Changing padding should change placement and keep all proposed tags")
-    if capture:
-        screenshots(binary, work)
     if not cli("diff", "ocean.mp4", "ocean.mp4").startswith("Metadata bytes match"):
         raise RuntimeError("The same movie should compare equal")
     if cli("diff", "segment.mkv", "salvaged.mkv", code=1):
@@ -136,7 +152,24 @@ def check(binary, work, capture):
         raise RuntimeError(f"Missing salvage evidence\n{diff.stdout}{diff.stderr}")
     if clone.read_bytes() != restored or (work / "damaged.mkv").read_bytes() != before["damaged.mkv"]:
         raise RuntimeError("Diff wrote to a file")
-    print(f"{len(schema['fields'])} fields, CLI snapshots, read-only checks and clone baseline passed")
+    copy = work / "recovered.mkv"
+    copy.write_bytes(restored)
+    partial = cli("restore", "--group", "Segment/Tags[0]/Tag[0]", "damaged.mkv", copy.name, code=2)
+    if "incomplete metadata" not in partial or "DURATION" in stream_tags(copy.name):
+        raise RuntimeError("Unexpected coverage or an unselected track edit")
+    if "incomplete metadata" not in cli("restore", "damaged.mkv", copy.name, code=2):
+        raise RuntimeError("Restore lost the incomplete source warning")
+    cli("diff", "complete.mkv", copy.name)
+    revision = copy.stat()
+    if not cli("restore", "complete.mkv", copy.name).startswith("No edits needed"):
+        raise RuntimeError("Repeated restoration rewrote the file")
+    if copy.stat().st_ino != revision.st_ino or before != {name: (work / name).read_bytes() for name in before}:
+        raise RuntimeError("Repeated restore or source mutation")
+    if capture:
+        screenshots(binary, work)
+    if list(work.glob(".frontload-*")):
+        raise RuntimeError("A transaction leaked a staging directory")
+    print(f"{len(schema['fields'])} fields, CLI snapshots, read-only checks, field clone and raw restoration passed")
 
 
 def main():

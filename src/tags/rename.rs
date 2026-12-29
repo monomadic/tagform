@@ -404,6 +404,12 @@ fn entry_exists(p: &Path) -> bool {
     let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else {
         return false;
     };
+    // A bare CLI filename has an empty parent, which read_dir rejects.
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
     std::fs::read_dir(dir)
         .map(|rd| rd.flatten().any(|e| e.file_name() == name))
         .unwrap_or(false)
@@ -412,6 +418,11 @@ fn entry_exists(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_filename_is_checked_in_the_current_directory() {
+        assert!(entry_exists(Path::new("Cargo.toml")));
+    }
 
     #[test]
     fn same_entry_sees_through_a_relative_path_but_not_through_a_link() {

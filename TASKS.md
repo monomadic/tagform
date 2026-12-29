@@ -27,11 +27,10 @@ with the comparison results.
 - [x] **M4.** Frontload `17a4429` selects the MP4/MOV route. Checked both
   `F` states, XMP and ISO 6709 edits, ambiguous targets and the existing
   compatibility writers on [generated fixtures](tests/metadata/README.md).
-- [ ] **M5.** Switch the queue one route at a time, starting with MKV, then
-  MP4/MOV atoms and combined XMP edits. Verify stale-file refusals, attributes,
-  progress, queued edits, failure reporting and rename-after-success offscreen.
-  Use the same diff to check untouched records. Include the salvage fixture
-  where field cloning leaves file and track tags missing.
+- [x] **M5.** Frontload `7c48ae3` stages MKV, native movie and remux writes
+  through final XMP and packet verification. The single ExifTool command
+  stays in place. [Replay](tests/metadata/README.md) covers the queue,
+  stale-file failure, rename-after-success and raw Matroska restoration.
 - [ ] **M6.** Use shared metadata rules for `clone` and `convert`. Retain CLI
   selection, dry runs, exit codes, destination protection and `--lossy`
   consent. Check cross-container results and repeat writes.

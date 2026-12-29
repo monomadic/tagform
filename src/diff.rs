@@ -1,4 +1,4 @@
-//! Read-only metadata comparison for the CLI (DESIGN §10). Frontload
+//! Metadata comparison and Matroska restoration for the CLI (DESIGN §10). Frontload
 //! determines differences from the stored bytes. Only the presentation
 //! below asks for decoded names and values.
 
@@ -15,6 +15,50 @@ length as @offset+length. A minus line belongs to SOURCE, a plus line to
 COPY. Slots and byte positions start at zero. Neither file is modified.
 
 Exit: 0 complete match, 1 differences, 2 incomplete read or error.";
+
+const RESTORE: &str = "\
+Usage: tagform restore [--group PATH]... [--] SOURCE.mkv COPY.mkv
+
+Replace selected Matroska Tag groups in COPY with their original bytes.
+Use a parent path from diff, e.g. 'Segment/Tags[0]/Tag[0]', or
+'Segment/Info[0]/Title[0]'. Omit --group to restore all source groups.
+The copy must already exist. Unrelated records and packets are checked
+before replacement. Unsupported groups abort the entire write.
+
+Exit codes describe the remaining diff, even after a successful write.
+0 complete match, 1 differences, 2 incomplete read or error.";
+
+pub fn restore(args: impl IntoIterator<Item = String>) -> Result<i32> {
+    let mut args = args.into_iter().peekable();
+    if matches!(args.peek().map(String::as_str), Some("-h" | "--help")) {
+        println!("{RESTORE}");
+        return Ok(0);
+    }
+    let mut groups = Vec::new();
+    while args.peek().is_some_and(|arg| arg == "--group") {
+        args.next();
+        let Some(path) = args.next() else {
+            bail!("{RESTORE}")
+        };
+        groups.push(path);
+    }
+    let escaped = args.next_if(|arg| arg == "--").is_some();
+    let files: Vec<_> = args.collect();
+    let [src, dst] = files.as_slice() else {
+        bail!("{RESTORE}")
+    };
+    if !escaped && files.iter().any(|s| s.starts_with('-')) {
+        bail!("{RESTORE}");
+    }
+    let result = frontload::metadata::restore_matroska(Path::new(src), Path::new(dst), &groups)
+        .map_err(anyhow::Error::from_boxed)?;
+    if result.changed {
+        println!("Restored metadata in {dst:?}.");
+    } else {
+        println!("No edits needed.");
+    }
+    show(&files, result.remaining)
+}
 
 fn describe(out: &mut impl Write, side: char, record: &Record) -> io::Result<()> {
     let span = |s: &Span| format!("@{}+{}", s.offset, s.bytes.len());
@@ -66,6 +110,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<i32> {
     };
     let [src, dst] = files else { bail!("{USAGE}") };
     let report = diff(Path::new(src), Path::new(dst))?;
+    show(files, report)
+}
+
+fn show(files: &[String], report: frontload::metadata::Diff) -> Result<i32> {
     let mut out = io::stdout().lock();
     for change in &report.differences {
         writeln!(out, "{}", change.path)?;

@@ -25,7 +25,9 @@ use anyhow::{anyhow, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fastmkv::{Kind, Mkv, Padding};
+#[cfg(test)]
+use fastmkv::Kind;
+use fastmkv::{Mkv, Padding};
 
 #[cfg(test)]
 use crate::model::schema::JUNK_KEYS;
@@ -159,24 +161,19 @@ fn stage(
     Ok(())
 }
 
-enum Job {
-    Nothing,
-    Update(fastmkv::Plan),
-    Reseat,
-}
-
-fn decide(mkv: &Mkv, pad: bool) -> fastmkv::Result<(Job, Route)> {
+#[cfg(test)]
+fn decide(mkv: &Mkv, pad: bool) -> fastmkv::Result<Route> {
     let seat = mkv.seating();
     match mkv.plan() {
-        Ok(p) if p.is_empty() => Ok((Job::Nothing, Route::InPlace)),
+        Ok(p) if p.is_empty() => Ok(Route::InPlace),
         Ok(p) => {
             let appends = p.new_len != p.old_len;
             if pad && (appends || !seat.front || seat.tags_padding == 0) {
-                Ok((Job::Reseat, Route::Reseat))
+                Ok(Route::Reseat)
             } else if appends {
-                Ok((Job::Update(p), Route::Append))
+                Ok(Route::Append)
             } else {
-                Ok((Job::Update(p), Route::InPlace))
+                Ok(Route::InPlace)
             }
         }
         // Each of these is a file with no room where room is needed, which
@@ -189,14 +186,13 @@ fn decide(mkv: &Mkv, pad: bool) -> fastmkv::Result<(Job, Route)> {
                 Some(Kind::NeedsReseat | Kind::NoRoom | Kind::SeekHead)
             ) =>
         {
-            Ok((Job::Reseat, Route::Reseat))
+            Ok(Route::Reseat)
         }
         Err(e) => Err(e),
     }
 }
 
-/// Estimate placement without executing or recovering anything. During
-/// migration the independent staging path below still writes the copy.
+/// Estimate placement without executing or recovering anything.
 pub fn route(
     file: &super::probe::FileTags,
     atoms: &[(String, String)],
@@ -227,36 +223,7 @@ pub(super) fn legacy_route(
 ) -> fastmkv::Result<Route> {
     let mut mkv = fastmkv::open(path)?;
     stage(&mut mkv, atoms, xmp)?;
-    decide(&mkv, pad).map(|(_, route)| route)
-}
-
-/// Write the plan into `tmp`, which must not exist. The original is only
-/// read. Returns what was done, or `None` when the file already says
-/// everything the plan asks and there is nothing to swap in.
-pub fn write(
-    path: &Path,
-    tmp: &Path,
-    atoms: &[(String, String)],
-    xmp: &[(String, Vec<String>)],
-    pad: bool,
-) -> Result<Option<Route>> {
-    let mut mkv = fastmkv::open(path).map_err(|e| anyhow!("{e}"))?;
-    stage(&mut mkv, atoms, xmp).map_err(|e| anyhow!("{e}"))?;
-    let (job, route) = decide(&mkv, pad).map_err(|e| anyhow!("{e}"))?;
-    match job {
-        Job::Nothing => return Ok(None),
-        Job::Reseat => mkv
-            .reseat(tmp, Padding::default())
-            .map_err(|e| anyhow!("{e}"))?,
-        Job::Update(plan) => {
-            // A clone on APFS, so this is not the cost of the file.
-            std::fs::copy(path, tmp)?;
-            plan.apply_to(tmp).map_err(|e| anyhow!("{e}"))?;
-        }
-    }
-    // Whatever was written has to be a file this writer would accept.
-    fastmkv::open(tmp).map_err(|e| anyhow!("the result does not pass its own check: {e}"))?;
-    Ok(Some(route))
+    decide(&mkv, pad)
 }
 
 /// Stage the plan and write a re-seated copy to `tmp`, whatever room the
