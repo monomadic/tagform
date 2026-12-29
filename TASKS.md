@@ -17,12 +17,16 @@ with the comparison results.
 - [ ] **M3.** Adapt `FileTags` to Frontload snapshots and supply the ExifTool
   provider. Compare both readers before switching JSON and the form. Preserve
   custom rows and distinguish unreadable metadata from missing fields.
+  Check Frontload's byte-for-byte metadata diff with and without optional
+  field annotations. Identical displayed values can still have different bytes.
 - [ ] **M4.** Use read-only previews for confirmation and dry runs. Compare
   key changes, refusals and layout choices for both `F` states and
   `--no-faststart`. Keep a tested route for unsupported layouts.
 - [ ] **M5.** Switch the queue one route at a time, starting with MKV, then
   MP4/MOV atoms and combined XMP edits. Verify stale-file refusals, attributes,
   progress, queued edits, failure reporting and rename-after-success offscreen.
+  Use the same diff to check untouched records. Include the salvage fixture
+  where field cloning leaves file and track tags missing.
 - [ ] **M6.** Use shared metadata rules for `clone` and `convert`. Retain CLI
   selection, dry runs, exit codes, destination protection and `--lossy`
   consent. Check cross-container results and repeat writes.
