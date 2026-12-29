@@ -894,7 +894,7 @@ impl App {
                 let collide: BTreeSet<&str> = plan::conflicts(edits)
                     .into_iter()
                     .inspect(|c| {
-                        why.get_or_insert_with(|| c.describe());
+                        why.get_or_insert_with(|| plan::describe(c));
                     })
                     .flat_map(|c| c.fields)
                     .collect();

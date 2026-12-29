@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::model::schema::Control;
 use crate::model::value::Value;
+use frontload::metadata::tagform;
 
 #[derive(Debug, Clone)]
 pub struct FileTags {
@@ -65,21 +65,7 @@ impl FileTags {
     /// the same field would be a list on one file and one long string on the
     /// next, and every consumer would have to re-split it.
     pub fn lookup(&self, f: &crate::model::schema::FieldDef) -> Option<Value> {
-        for k in f.xmp {
-            if let Some(v) = self.xmp.get(*k) {
-                if !v.is_empty() {
-                    return Some(normalize(v.clone(), f.control));
-                }
-            }
-        }
-        for k in f.read {
-            if let Some(v) = self.atoms.get(*k) {
-                if !v.is_empty() {
-                    return Some(normalize(v.clone(), f.control));
-                }
-            }
-        }
-        None
+        tagform::lookup(f, &self.atoms, &self.xmp)
     }
 
     /// The value on disk behind one form row: a field id, `custom:KEY` for an
@@ -101,18 +87,7 @@ impl FileTags {
     /// as the local-time rendering of exactly that `mvhd` instant, so the two
     /// differ on every footage file without anything having been clobbered.
     pub fn disputes(&self, f: &crate::model::schema::FieldDef) -> Option<(Value, Value)> {
-        let x = f
-            .xmp
-            .iter()
-            .find_map(|k| self.xmp.get(*k))
-            .filter(|v| !v.is_empty())?;
-        let a = f
-            .read
-            .iter()
-            .filter(|k| **k != "creation_time")
-            .find_map(|k| self.atoms.get(*k))
-            .filter(|v| !v.is_empty())?;
-        (x != a).then(|| (x.clone(), a.clone()))
+        tagform::dispute(f, &self.atoms, &self.xmp)
     }
 }
 
@@ -246,20 +221,6 @@ fn json_scalar(v: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// Coerce a stored value into the shape its control edits.
-fn normalize(v: Value, control: Control) -> Value {
-    match (control, v) {
-        (Control::List, Value::Text(s)) => Value::List(split_list(&s)),
-        (Control::HashTags, Value::Text(s)) => Value::List(split_tags(&s)),
-        // A set value stored under an older name reads as its current one, so
-        // a renamed option is a rename rather than a second entry in the list.
-        // Harmless for Kind, whose values are `stik` integers that match
-        // nothing. See config::normalize.
-        (Control::Enum, Value::Text(s)) => Value::Text(crate::config::normalize(&s)),
-        (_, other) => other,
-    }
-}
-
 #[cfg(test)]
 mod rename_tests {
     use super::*;
@@ -327,27 +288,10 @@ mod rename_tests {
     }
 }
 
-/// Comma-separated, matching what yt-dlp's `%(cast)l` writes and what ytform's
-/// SplitList parses.
-fn split_list(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
-/// Comma- or space-separated, leading '#' tolerated, so a value pasted as
-/// "#a #b" round-trips (ytform's SplitTags).
-fn split_tags(s: &str) -> Vec<String> {
-    s.split([',', ' '])
-        .map(|p| p.trim().trim_start_matches('#').to_string())
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use frontload::metadata::{tagform::normalize, Shape};
 
     /// exiftool prints the same `SourceFile`-only object for a file it could
     /// not read as for one with no XMP, differing only in exit status. The
@@ -370,7 +314,7 @@ mod tests {
     #[test]
     fn mdta_joined_actors_become_a_list() {
         assert_eq!(
-            normalize(Value::text("Sasha Grey, Manuel Ferrara"), Control::List),
+            normalize(Value::text("Sasha Grey, Manuel Ferrara"), Shape::List),
             Value::List(vec!["Sasha Grey".into(), "Manuel Ferrara".into()])
         );
     }
@@ -379,7 +323,7 @@ mod tests {
     fn tags_split_on_comma_or_space_and_lose_the_hash() {
         for input in ["pov,hd", "pov hd", "#pov #hd", "#pov, #hd"] {
             assert_eq!(
-                normalize(Value::text(input), Control::HashTags),
+                normalize(Value::text(input), Shape::Hashtags),
                 Value::List(vec!["pov".into(), "hd".into()]),
                 "input: {input}"
             );
@@ -391,13 +335,13 @@ mod tests {
     #[test]
     fn an_existing_list_is_left_alone() {
         let l = Value::List(vec!["Lee, Tom".into()]);
-        assert_eq!(normalize(l.clone(), Control::List), l);
+        assert_eq!(normalize(l.clone(), Shape::List), l);
     }
 
     #[test]
     fn scalar_controls_are_untouched() {
         assert_eq!(
-            normalize(Value::text("a, b"), Control::Text),
+            normalize(Value::text("a, b"), Shape::Text),
             Value::text("a, b")
         );
     }

@@ -2,28 +2,7 @@
 
 use serde::Serialize;
 
-/// A tag value as it exists in a container. Everything is a string or a list of
-/// strings at this layer; typed interpretation (stars, enums, dates) belongs to
-/// the control layer, so the reader never has to guess.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum Value {
-    Text(String),
-    List(Vec<String>),
-}
-
-impl Value {
-    pub fn text(s: impl Into<String>) -> Self {
-        Value::Text(s.into())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        match self {
-            Value::Text(s) => s.trim().is_empty(),
-            Value::List(v) => v.is_empty(),
-        }
-    }
-}
+pub use frontload::metadata::Value;
 
 /// How a field's value stands across the whole selection.
 ///

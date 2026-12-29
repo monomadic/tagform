@@ -11,9 +11,10 @@ with the comparison results.
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
   runs, conversion refusals and offscreen form and plan screenshots. Include
   conflicting MKV and XMP titles on generated files.
-- [ ] **M2.** Bind labels, controls and profile visibility to shared field IDs.
+- [x] **M2.** Bind labels, controls and profile visibility to shared field IDs.
   Replace local field mappings and pure value rules. Compare schema, lookup,
-  disputes and conflict results using the current readers.
+  disputes and conflict results using the current readers. Frontload
+  `6c93340` matched the [M1 contract](tests/metadata/README.md).
 - [ ] **M3.** Adapt `FileTags` to Frontload snapshots and supply the ExifTool
   provider. Compare both readers before switching JSON and the form. Preserve
   custom rows and distinguish unreadable metadata from missing fields.

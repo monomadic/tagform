@@ -166,39 +166,8 @@ fn unwrap_const(literal: &str) -> &str {
     }
 }
 
-/// Canonical spelling for a value stored under an older name.
-///
-/// Applied in both directions: to the literals parsed out of the yt-dlp config,
-/// so the dropdown offers the current name, and to values read off files
-/// (`probe::normalize`), so a file tagged the old way displays as the new one.
-/// The second half is what makes this a rename rather than a second entry in
-/// the set -- without it an old value simply joins the list (§5.7) and the
-/// dropdown offers both spellings of the same thing.
-///
-/// This is the read-wider-than-write rule (DESIGN §4.2) applied to values
-/// rather than keys: understand the old spelling, only ever write the new one.
-/// A file keeps its old value until the field is actually edited, which is why
-/// no migration pass is needed.
-pub fn normalize(value: &str) -> String {
-    let v = value.trim();
-    match v.to_ascii_lowercase().as_str() {
-        "camera footage" => "Footage".to_string(),
-        // "Media" said nothing: every file here is media. The value has always
-        // meant the adult material this library was built around, so the label
-        // now says it.
-        "media" => "Adult".to_string(),
-        // "VJ Clip" named the operator, not the thing -- and half of these do
-        // not loop, so none of the shorter words fit either. A live visual is
-        // image material played behind or over a performance: no narrative, no
-        // runtime that matters, not a work you sit and watch.
-        "vj clip" => "Live Visual".to_string(),
-        // "Master" was ambiguous: in this library a master is the good copy,
-        // but everywhere else it is the *source* -- the opposite of a
-        // remastered or upscaled derivative, which is what this value means.
-        "master" => "Enhanced".to_string(),
-        _ => v.to_string(),
-    }
-}
+// Use the same legacy spellings for configured choices and on-disk values.
+pub use frontload::metadata::tagform::normalize_choice as normalize;
 
 #[cfg(test)]
 mod tests {

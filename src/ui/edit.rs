@@ -391,12 +391,7 @@ fn parse_stars(s: &str) -> u8 {
         .min(5)
 }
 
-pub fn split_list(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect()
-}
+pub use frontload::metadata::tagform::split_list;
 
 /// The control's reading of a tag line: repaired, so what a field reports is
 /// always storable (DESIGN §5.4). The repair lands in `value()` rather than in

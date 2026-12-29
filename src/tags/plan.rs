@@ -121,122 +121,27 @@ impl FilePlan {
     }
 }
 
-/// Render a value into the single string an mdta atom holds. Lists are
-/// comma-joined, which is what yt-dlp's `%(cast)l` and `%(tags)l` produce.
-pub fn atom_text(v: &Value) -> String {
-    match v {
-        Value::Text(s) => s.clone(),
-        Value::List(l) => l.join(", "),
-    }
+use frontload::metadata::tagform::{self, Conflict};
+#[cfg(test)]
+use frontload::metadata::xmp_values;
+pub use frontload::metadata::{atom_text, tagform::conflicts};
+
+/// Resolve IDs to labels here so that Frontload stays independent of the form.
+pub fn describe(conflict: &Conflict) -> String {
+    let names: Vec<_> = conflict
+        .fields
+        .iter()
+        .map(|id| field_by_id(id).map(|f| f.label).unwrap_or(id))
+        .collect();
+    format!(
+        "{} both write `{}` and disagree",
+        names.join(" and "),
+        conflict.key
+    )
 }
 
-/// A cleared field is no values at all, not one empty one: the empty list is
-/// how a deletion is spelled from here to the verify.
-fn xmp_values(v: &Value) -> Vec<String> {
-    match v {
-        _ if v.is_empty() => Vec::new(),
-        Value::Text(s) => vec![s.clone()],
-        Value::List(l) => l.clone(),
-    }
-}
-
-/// Two staged fields that fan out to the same container key with different
-/// values. Actors and Artist both write `artist` (DESIGN §17.4 decided they
-/// stay independent fields), so a form with both staged can ask for two
-/// values in one atom. The verify would catch it after a writer had run;
-/// this catches it before the confirmation, and names the fields.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Conflict {
-    pub key: String,
-    /// Field ids, in schema order.
-    pub fields: Vec<&'static str>,
-}
-
-impl Conflict {
-    pub fn describe(&self) -> String {
-        let names: Vec<&str> = self
-            .fields
-            .iter()
-            .map(|id| field_by_id(id).map(|f| f.label).unwrap_or(id))
-            .collect();
-        format!(
-            "{} both write `{}` and disagree",
-            names.join(" and "),
-            self.key
-        )
-    }
-}
-
-/// Every container key that two or more staged fields want different
-/// values for. Empty for a form that can be written as staged.
-pub fn conflicts(staged: &BTreeMap<String, Value>) -> Vec<Conflict> {
-    let mut by_key: BTreeMap<&str, Vec<(&'static str, String)>> = BTreeMap::new();
-    for (row_key, value) in staged {
-        let Some(def) = field_by_id(row_key) else {
-            continue;
-        };
-        for k in def.mdta {
-            by_key
-                .entry(k)
-                .or_default()
-                .push((def.id, atom_text(value)));
-        }
-    }
-    by_key
-        .into_iter()
-        .filter(|(_, writers)| writers.iter().any(|(_, v)| v != &writers[0].1))
-        .map(|(key, writers)| Conflict {
-            key: key.to_string(),
-            fields: writers.into_iter().map(|(id, _)| id).collect(),
-        })
-        .collect()
-}
-
-/// Container key -> value, and XMP tag -> values.
-pub type Keys = (Vec<(String, String)>, Vec<(String, Vec<String>)>);
-
-/// The container keys and XMP tags a set of staged rows comes to: each
-/// field fanned out to every key it writes.
-pub fn keys(file: &FileTags, staged: &BTreeMap<String, Value>) -> Keys {
-    let mut atoms: Vec<(String, String)> = Vec::new();
-    let mut xmp: Vec<(String, Vec<String>)> = Vec::new();
-
-    for (row_key, value) in staged {
-        // Unclaimed keys go back where they came from. An XMP tag written as an
-        // atom of the same name would be a new key that shadows nothing and is
-        // read by nobody.
-        if let Some(custom) = row_key.strip_prefix("custom:") {
-            atoms.push((custom.to_string(), atom_text(value)));
-            continue;
-        }
-        if let Some(tag) = row_key.strip_prefix("xmp:") {
-            xmp.push((tag.to_string(), xmp_values(value)));
-            continue;
-        }
-        let Some(def) = field_by_id(row_key) else {
-            continue;
-        };
-        for k in def.mdta {
-            atoms.push((k.to_string(), atom_text(value)));
-        }
-        // Normally only touch XMP the file already has: inventing it on a plain
-        // download would make ffprobe and exiftool disagree about the same file
-        // forever. The exception is a field whose only home *is* XMP -- the
-        // place name and the rest of the IPTC location block -- where writing
-        // nothing would silently discard the edit.
-        let xmp_only = def.mdta.is_empty();
-        let tag = if xmp_only {
-            def.xmp.first().copied()
-        } else {
-            def.xmp.iter().copied().find(|t| file.xmp.contains_key(*t))
-        };
-        if let Some(tag) = tag {
-            xmp.push((tag.to_string(), xmp_values(value)));
-        }
-    }
-    atoms.sort();
-    atoms.dedup();
-    (atoms, xmp)
+pub fn keys(file: &FileTags, staged: &BTreeMap<String, Value>) -> tagform::Keys {
+    tagform::keys(&file.xmp, staged)
 }
 
 pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: bool) -> FilePlan {
@@ -360,7 +265,7 @@ mod tests {
         assert_eq!(c[0].key, "artist");
         assert_eq!(c[0].fields, vec!["actors", "artist"]);
         assert_eq!(
-            c[0].describe(),
+            describe(&c[0]),
             "Actors and Artist both write `artist` and disagree"
         );
 

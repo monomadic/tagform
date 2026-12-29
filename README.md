@@ -48,8 +48,9 @@ wrong:
 You need `ffmpeg`, `ffprobe` and `exiftool` on your `PATH`, and a Rust
 toolchain.
 
-`tagform` depends on [fastmkv](https://github.com/monomadic/fastmkv) by path
-while that crate settles, so the two are checked out side by side:
+Cargo fetches the pinned [Frontload](https://github.com/monomadic/frontload)
+revision for the metadata profile. The current Matroska backend still uses
+[fastmkv](https://github.com/monomadic/fastmkv) by path, so check it out beside Tagform.
 
 ```bash
 git clone https://github.com/monomadic/fastmkv
@@ -281,8 +282,9 @@ the bottom, atoms and XMP alike.
 
 `--print-schema` is where the vocabulary is documented: every field with the
 keys it **writes** (`mdta`), the aliases it **understands** on read, its XMP
-tag and its iTunes atom. It is emitted from `FIELDS` in
-[src/model/schema.rs](src/model/schema.rs), the single authority.
+tag and its iTunes atom. [Tagform's form definitions](src/model/schema.rs)
+attach labels and controls to the
+[shared storage profile](https://github.com/monomadic/frontload/blob/main/crates/frontload/src/metadata/tagform.rs).
 
 **Read is deliberately wider than write.** A URL may arrive as `comment`,
 `purl`, `source_url`, `webpage_url` or `original_url`; a write emits only the

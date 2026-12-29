@@ -1,14 +1,10 @@
-//! The field schema (DESIGN §3): what the user sees, and where it lands.
+//! Display definitions for the shared metadata profile (DESIGN §3).
 //!
-//! A *field* is one label and one control. A *key* is what is stored in the
-//! container. The relation is one-to-many — the URL field writes five keys —
-//! and that fan-out is the reason this tool exists.
-//!
-//! The `read` list is deliberately wider than `mdta`: this library has files
-//! tagged by several generations of these scripts, so a URL might be present as
-//! `comment` (old media-write-tags), `purl` (yt-dlp), `source_url`/`webpage_url`
-//! (media-embed) or `original_url` (media-audit). Read accepts any alias; write
-//! emits the canonical set. That asymmetry is what makes tagform idempotent.
+//! Frontload owns storage keys and precedence. Pair each definition with
+//! its control and visibility here, so clients never inherit terminal UI.
+
+use frontload::metadata::{tagform, Field};
+pub use tagform::{claimed_atom_keys, claimed_xmp_tags, JUNK_KEYS};
 
 /// The control a field is edited with (DESIGN §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -37,23 +33,11 @@ impl Control {
     }
 }
 
-/// Serialised by `--print-schema`, so the schema is emitted from the one
-/// authority rather than transcribed into a document beside it.
-#[derive(serde::Serialize)]
+/// The form adds presentation to a shared storage definition.
 pub struct FieldDef {
-    pub id: &'static str,
+    storage: &'static Field,
     pub label: &'static str,
     pub control: Control,
-    /// Canonical keys written in mdta mode, in order.
-    pub mdta: &'static [&'static str],
-    /// Atom keys accepted on read, first match wins.
-    pub read: &'static [&'static str],
-    /// XMP tags, first match wins. Authoritative over atoms when present,
-    /// because that is where rename-footage puts authored data (DESIGN §3.6).
-    pub xmp: &'static [&'static str],
-    /// The iTunes atom, where one exists at all. Measured, not assumed —
-    /// see docs/CONTAINER.md.
-    pub ilst: Option<&'static str>,
     /// Part of the footage profile: shown only when the value is actually
     /// present in the selection, not gated on any other field (DESIGN §3.6).
     pub footage_only: bool,
@@ -74,269 +58,94 @@ pub struct FieldDef {
     pub numeric: bool,
 }
 
-macro_rules! field {
-    ($id:literal, $label:literal, $control:expr, mdta: [$($m:literal),*],
-     read: [$($r:literal),*], xmp: [$($x:literal),*], ilst: $ilst:expr) => {
-        FieldDef {
-            id: $id, label: $label, control: $control,
-            mdta: &[$($m),*], read: &[$($r),*], xmp: &[$($x),*],
-            ilst: $ilst, footage_only: false, clip_only: false, adult_only: false,
-            numeric: false,
-        }
-    };
+// Keep the original --print-schema order for scripts and saved schema diffs.
+// Flattening the storage struct would move label and control below the keys.
+impl serde::Serialize for FieldDef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut row = serializer.serialize_struct("FieldDef", 11)?;
+        row.serialize_field("id", self.id)?;
+        row.serialize_field("label", self.label)?;
+        row.serialize_field("control", &self.control)?;
+        row.serialize_field("mdta", self.mdta)?;
+        row.serialize_field("read", self.read)?;
+        row.serialize_field("xmp", self.xmp)?;
+        row.serialize_field("ilst", &self.ilst)?;
+        row.serialize_field("footage_only", &self.footage_only)?;
+        row.serialize_field("clip_only", &self.clip_only)?;
+        row.serialize_field("adult_only", &self.adult_only)?;
+        row.serialize_field("numeric", &self.numeric)?;
+        row.end()
+    }
+}
+
+impl std::ops::Deref for FieldDef {
+    type Target = Field;
+
+    fn deref(&self) -> &Field {
+        self.storage
+    }
+}
+
+const fn field(storage: &'static Field, label: &'static str, control: Control) -> FieldDef {
+    FieldDef {
+        storage,
+        label,
+        control,
+        footage_only: false,
+        clip_only: false,
+        adult_only: false,
+        numeric: false,
+    }
 }
 
 pub static FIELDS: &[FieldDef] = &[
-    // What kind of thing the file is: Adult, Footage, Karaoke, Live Visual,
-    // Music Video, Tutorial, Meme, Texture. This used to be Genre, which was
-    // wrong in both directions -- it is not a style, and it spent the one name
-    // every other player already displays as one (DESIGN §3.5). No `read` alias
-    // for `genre`: nothing in this library ever carried these values there, so
-    // there is nothing to migrate.
-    //
-    // First, and alone above the rule the form draws under it: it is not one
-    // field among the rest but the answer that decides which of the rest are
-    // worth showing. Footage wants a location block; a music video wants an
-    // artist. `FOOTAGE_*` below is the first profile to cash that promise in.
-    //
-    // ilst is None because it has not been measured. `catg` exists in the
-    // iTunes set, but docs/CONTAINER.md never tested it, and this table only
-    // claims atoms that were (invariant 1).
-    field!("category", "Category", Control::Enum,
-        mdta: ["category"], read: ["category"], xmp: [], ilst: None),
-    // Which version of the work this file is: the original, an excerpt, or a
-    // remastered/upscaled pass over it. Called `type` on disk until now, which
-    // was both too generic to read and a reserved word in every language that
-    // touches it -- `Enums.type_` was carrying the trailing underscore. Writes
-    // `variant`; still reads `type`, because every file tagged before the
-    // rename has one (DESIGN §3.4).
-    //
-    // Directly under Category, above the same rule: the two closed sets
-    // together say what the file is and which version of it this is, and the
-    // open fields below the rule describe that thing.
-    field!("variant", "Variant", Control::Enum,
-        mdta: ["variant"], read: ["variant", "type"], xmp: [], ilst: None),
-    field!("title", "Title", Control::Text,
-        mdta: ["title"], read: ["title"], xmp: ["XMP-dc:Title"], ilst: Some("\u{a9}nam")),
-    // The third closed set, and the first that belongs to one Category alone:
-    // Straight, Gay, Sapphic or Trans (`ORIENTATIONS` in config.rs). Only the adult
-    // profile offers it unprompted; anywhere else it appears once it holds a
-    // value, so the key is never hidden from a write (invariant 4). Its own
-    // mdta key, not a tag -- a tag is free text and this is not.
+    field(&tagform::CATEGORY, "Category", Control::Enum),
+    field(&tagform::VARIANT, "Variant", Control::Enum),
+    field(&tagform::TITLE, "Title", Control::Text),
     FieldDef {
-        id: "orientation",
-        label: "Orientation",
-        control: Control::Enum,
-        mdta: &["orientation"],
-        read: &["orientation"],
-        xmp: &[],
-        ilst: None,
-        footage_only: false,
-        clip_only: false,
         adult_only: true,
-        numeric: false,
+        ..field(&tagform::ORIENTATION, "Orientation", Control::Enum)
     },
-    // A clip's number within the work it was cut from. Only the adult-clip
-    // profile shows it unprompted; anywhere else it appears once it holds a
-    // value. `track` under mdta, not the iTunes `trkn` pair -- that atom is a
-    // binary (n, total) tuple ffmpeg synthesises from a `track` tag, and it
-    // has not been measured (invariant 1).
-    //
-    // The one numeric field: a clip number is digits and nothing else, so a
-    // digit pressed on the row is the value rather than a command.
     FieldDef {
-        id: "track",
-        label: "Track",
-        control: Control::Text,
-        mdta: &["track"],
-        read: &["track"],
-        xmp: &[],
-        ilst: None,
-        footage_only: false,
         clip_only: true,
-        adult_only: false,
         numeric: true,
+        ..field(&tagform::TRACK, "Track", Control::Text)
     },
-    // yt-dlp writes %(cast,uploader)l to both actors and artist; rename-footage
-    // writes the same people to XMP as a true list.
-    field!("actors", "Actors", Control::List,
-        mdta: ["actors", "artist"], read: ["actors", "cast", "artist"],
-        xmp: ["XMP-iptcExt:PersonInImage"], ilst: Some("\u{a9}ART")),
-    field!("artist", "Artist", Control::Text,
-        mdta: ["artist"], read: ["artist"], xmp: [], ilst: Some("\u{a9}ART")),
-    // Stars, 0-5. Not rtng, not iTunEXTC (DESIGN §3.3). XMP-xmp:Rating is a real
-    // standard 0-5 field and is authoritative wherever it is present.
-    field!("rating", "Rating", Control::Stars,
-        mdta: ["rating"], read: ["rating"], xmp: ["XMP-xmp:Rating"], ilst: None),
-    // How good the file is as a file -- the encode, the source, the
-    // artefacts -- as distinct from how good the work is, which is Rating.
-    // The same 0-5 control drawn with ticks, so the two rows never read as
-    // one. Its own key and no XMP tag: no standard has one and nothing else
-    // in the library writes it. rename-video carries it in the name's spec
-    // block as `q1`..`q5`, beside the facts it was judged on.
-    field!("quality", "Quality", Control::Ticks,
-        mdta: ["quality"], read: ["quality"], xmp: [], ilst: None),
-    field!("description", "Description", Control::TextArea,
-        mdta: ["description"], read: ["description"],
-        xmp: ["XMP-dc:Description"], ilst: Some("desc")),
-    // One field, five keys.
-    field!("url", "URL", Control::Url,
-        mdta: ["webpage_url", "source_url", "purl", "comment", "original_url"],
-        read: ["webpage_url", "source_url", "purl", "original_url", "comment"],
-        xmp: [], ilst: Some("purl")),
-    field!("channel", "Channel", Control::Text,
-        mdta: ["channel", "album_artist", "album"],
-        read: ["channel", "album_artist", "album"],
-        xmp: ["XMP-xmpDM:Album"], ilst: Some("aART")),
-    field!("tags", "Tags", Control::HashTags,
-        mdta: ["keywords"], read: ["keywords", "keyw"],
-        xmp: ["XMP-dc:Subject"], ilst: Some("keyw")),
-    // The real one now: an open text field for the musical or cinematic style,
-    // which is what `genre`/`©gen` means to Plex, Jellyfin, Music.app and
-    // Finder. No enum -- a style list is not a closed set, and the closed set
-    // that used to live here moved to Category above.
-    field!("genre", "Genre", Control::Text,
-        mdta: ["genre"], read: ["genre"], xmp: [], ilst: Some("\u{a9}gen")),
-    // The iTunes media kind (stik).
-    field!("kind", "Kind", Control::Enum,
-        mdta: ["media_type"], read: ["media_type"], xmp: [], ilst: Some("stik")),
-    // `com.apple.quicktime.creationdate` is what an iPhone writes: a real
-    // authored capture time. Without it a camera clip showed "Date —" while its
-    // actual date sat in the Custom section a few rows below.
-    //
-    // `creation_time` is the `mvhd` creation time, which ffprobe reports under
-    // that name. It used to be excluded as muxer bookkeeping on the theory
-    // that every file would carry a date nobody set -- but a plain ffmpeg mux
-    // leaves it at zero (ffprobe then omits it), so when it is present someone
-    // authored it. An Android camera, and most cameras that are not iPhones,
-    // store the capture time *only* there, so without it every such clip read
-    // "Date —" while mediainfo showed the date plainly. It reads last, so an
-    // authored `date` or a phone's `creationdate` wins; it is never written,
-    // and the remux takes care to keep it (write.rs, atoms::restore_times).
-    field!("date", "Date", Control::Date,
-        mdta: ["date"],
-        read: ["date", "com.apple.quicktime.creationdate", "creation_time"],
-        xmp: ["XMP-xmp:CreateDate"], ilst: Some("\u{a9}day")),
-    // When the file joined the library, as opposed to Date, which is when the
-    // work was published or shot. A Date control, so ⏎ on the empty row fills
-    // in now -- which, on a file just downloaded, is the value. Its own mdta
-    // key and no `read` alias: nothing in this library ever carried a download
-    // date under another name. Not `creation_time` either -- that is the
-    // container's, and a remux is entitled to keep it.
-    field!("date_added", "Date Added", Control::Date,
-        mdta: ["date_added"], read: ["date_added"], xmp: [], ilst: None),
-    field!("synopsis", "Synopsis", Control::TextArea,
-        mdta: ["synopsis"], read: ["synopsis"], xmp: [], ilst: Some("ldes")),
-    field!("origin", "Origin", Control::Text,
-        mdta: ["origin"], read: ["origin"], xmp: [], ilst: None),
-    // The venue: "Coro Hotel", where Location below is "Makati". The one
-    // location row that is always in the form, because it is where a place
-    // is typed: committing text here runs the MapKit lookup (src/geocode.rs),
-    // which rewrites it to what MapKit calls the place and fills the four
-    // rows below from the hit. The one part of the block a reverse lookup
-    // leaves alone -- asked what is at a coordinate, the geocoder names the
-    // nearest thing it knows, not the subject. IPTC's sublocation.
+    field(&tagform::ACTORS, "Actors", Control::List),
+    field(&tagform::ARTIST, "Artist", Control::Text),
+    field(&tagform::RATING, "Rating", Control::Stars),
+    field(&tagform::QUALITY, "Quality", Control::Ticks),
+    field(&tagform::DESCRIPTION, "Description", Control::TextArea),
+    field(&tagform::URL, "URL", Control::Url),
+    field(&tagform::CHANNEL, "Channel", Control::Text),
+    field(&tagform::TAGS, "Tags", Control::HashTags),
+    field(&tagform::GENRE, "Genre", Control::Text),
+    field(&tagform::KIND, "Kind", Control::Enum),
+    field(&tagform::DATE, "Date", Control::Date),
+    field(&tagform::DATE_ADDED, "Date Added", Control::Date),
+    field(&tagform::SYNOPSIS, "Synopsis", Control::TextArea),
+    field(&tagform::ORIGIN, "Origin", Control::Text),
+    field(&tagform::LOCATION_PLACE, "Place", Control::Text),
     FieldDef {
-        id: "location_place",
-        label: "Place",
-        control: Control::Text,
-        mdta: &[],
-        read: &[],
-        xmp: &["XMP-iptcExt:LocationCreatedSublocation"],
-        ilst: None,
-        footage_only: false,
-        clip_only: false,
-        adult_only: false,
-        numeric: false,
-    },
-    // A city name, and only that. It deliberately does NOT read the `location`
-    // atom, which is where ffmpeg puts a coordinate string: the field showed
-    // "+13.7165+100.5867+018.071/" as though it were a city -- and an edit
-    // would have written a place name into a coordinate. The numbers get
-    // their own field below.
-    FieldDef {
-        id: "location",
-        label: "Location",
-        control: Control::Text,
-        mdta: &[],
-        read: &[],
-        xmp: &["XMP-iptcExt:LocationCreatedCity"],
-        ilst: None,
         footage_only: true,
-        clip_only: false,
-        adult_only: false,
-        numeric: false,
-    },
-    // The whole ISO 6709 string, which is what the container actually holds,
-    // under the key an iPhone writes and Finder reads. Written by the camera,
-    // or by the `i l` lookup from the place typed above; rename-footage
-    // --geocode turns it back into the place name. ffprobe reports the Apple
-    // key verbatim (lower-cased on read, like every probed name); `location`
-    // and `location-eng` are where a file that has been through ffmpeg
-    // without `use_metadata_tags` carries the same string, language-tagged
-    // from its udta copy. The XMP latitude is deliberately not read here: on
-    // its own it is half a coordinate, and it shows up in the Custom group
-    // alongside its longitude.
-    FieldDef {
-        id: "coordinates",
-        label: "Coordinates",
-        control: Control::Text,
-        mdta: &["com.apple.quicktime.location.ISO6709"],
-        read: &[
-            "com.apple.quicktime.location.iso6709",
-            "location",
-            "location-eng",
-        ],
-        xmp: &[],
-        ilst: None,
-        footage_only: true,
-        clip_only: false,
-        adult_only: false,
-        numeric: false,
-    },
-    // Write-once: the only surviving copy of a camera's own IMG_4855.MOV.
-    // rename-footage --geocode writes the city as one field of an IPTC block and
-    // fills in the rest alongside it, deliberately: "the plain-text place and
-    // the numbers it came from end up in the same structure". Editing the city
-    // without seeing the province and country next to it is how they drift apart.
-    FieldDef {
-        id: "location_state",
-        label: "State",
-        control: Control::Text,
-        mdta: &[],
-        read: &[],
-        xmp: &["XMP-iptcExt:LocationCreatedProvinceState"],
-        ilst: None,
-        footage_only: true,
-        clip_only: false,
-        adult_only: false,
-        numeric: false,
+        ..field(&tagform::LOCATION, "Location", Control::Text)
     },
     FieldDef {
-        id: "location_country",
-        label: "Country",
-        control: Control::Text,
-        mdta: &[],
-        read: &[],
-        xmp: &["XMP-iptcExt:LocationCreatedCountryName"],
-        ilst: None,
         footage_only: true,
-        clip_only: false,
-        adult_only: false,
-        numeric: false,
+        ..field(&tagform::COORDINATES, "Coordinates", Control::Text)
     },
     FieldDef {
-        id: "preserved_name",
-        label: "Original name",
-        control: Control::ReadOnly,
-        mdta: &[],
-        read: &[],
-        xmp: &["XMP-xmpMM:PreservedFileName"],
-        ilst: None,
         footage_only: true,
-        clip_only: false,
-        adult_only: false,
-        numeric: false,
+        ..field(&tagform::LOCATION_STATE, "State", Control::Text)
+    },
+    FieldDef {
+        footage_only: true,
+        ..field(&tagform::LOCATION_COUNTRY, "Country", Control::Text)
+    },
+    FieldDef {
+        footage_only: true,
+        ..field(&tagform::PRESERVED_NAME, "Original name", Control::ReadOnly)
     },
 ];
 
@@ -442,51 +251,41 @@ pub fn profile_rank(order: &[&str], id: &str) -> usize {
     order.iter().position(|f| *f == id).unwrap_or(order.len())
 }
 
-/// Muxer bookkeeping. Hidden from the form, and actively cleared on write —
-/// with `-map_metadata 0` plus `use_metadata_tags`, ffmpeg promotes these to
-/// real readable tags that then accumulate on every rewrite (docs/CONTAINER.md).
-///
-/// `creation_time` is not here: it is the container's capture time and the
-/// Date field reads it. The remux still clears it from ffmpeg's metadata
-/// dictionary, for the same accumulation reason, and restores it into `mvhd`
-/// afterwards (plan::junk_clears).
-pub static JUNK_KEYS: &[&str] = &[
-    "major_brand",
-    "minor_version",
-    "compatible_brands",
-    "encoder",
-    "handler_name",
-    "vendor_id",
-];
-
-/// Every XMP tag any field claims, for splitting known from custom. Without
-/// this, XMP tags no field knows about are invisible: they survive a write, but
-/// nothing shows they are there.
-pub fn claimed_xmp_tags() -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = FIELDS.iter().flat_map(|f| f.xmp.iter().copied()).collect();
-    v.sort_unstable();
-    v.dedup();
-    v
-}
-
-/// Every atom key any field claims, for splitting known from custom.
 pub fn field_by_id(id: &str) -> Option<&'static FieldDef> {
     FIELDS.iter().find(|f| f.id == id)
-}
-
-pub fn claimed_atom_keys() -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = FIELDS
-        .iter()
-        .flat_map(|f| f.read.iter().chain(f.mdta.iter()).copied())
-        .collect();
-    v.sort_unstable();
-    v.dedup();
-    v
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_schema_matches_the_migration_baseline() {
+        let schema = crate::Schema {
+            fields: FIELDS,
+            junk_keys: JUNK_KEYS,
+        };
+        assert_eq!(
+            serde_json::to_string_pretty(&schema).unwrap(),
+            include_str!("../../tests/metadata/schema.json").trim_end()
+        );
+    }
+
+    #[test]
+    fn every_storage_field_has_one_compatible_control() {
+        use frontload::metadata::Shape;
+        assert_eq!(FIELDS.len(), tagform::FIELDS.len());
+        for storage in tagform::FIELDS {
+            let display = field_by_id(storage.id).expect("missing display field");
+            let shape = match display.control {
+                Control::List => Shape::List,
+                Control::HashTags => Shape::Hashtags,
+                Control::Enum => Shape::Choice,
+                _ => Shape::Text,
+            };
+            assert_eq!(storage.shape, shape, "{}", storage.id);
+        }
+    }
 
     /// The split Category made: the closed set is Category's, and `genre` is
     /// free text on the key every other player reads as a style. Neither reads
