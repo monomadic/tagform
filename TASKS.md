@@ -1,4 +1,36 @@
-# TASKS.md — write-path safety work
+# Tagform tasks
+
+## Frontload metadata migration
+
+Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
+and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
+Capture M1 before changing dependencies. For each subsequent stage, pin the
+tested Frontload Git revision, commit the lockfile and record both revisions
+with the comparison results.
+
+- [ ] **M1.** Capture all 25 schema entries, single and mixed JSON, clone dry
+  runs, conversion refusals and offscreen form and plan screenshots. Include
+  conflicting MKV and XMP titles on generated files.
+- [ ] **M2.** Bind labels, controls and profile visibility to shared field IDs.
+  Replace local field mappings and pure value rules. Compare schema, lookup,
+  disputes and conflict results using the current readers.
+- [ ] **M3.** Adapt `FileTags` to Frontload snapshots and supply the ExifTool
+  provider. Compare both readers before switching JSON and the form. Preserve
+  custom rows and distinguish unreadable metadata from missing fields.
+- [ ] **M4.** Use read-only previews for confirmation and dry runs. Compare
+  key changes, refusals and layout choices for both `F` states and
+  `--no-faststart`. Keep a tested route for unsupported layouts.
+- [ ] **M5.** Switch the queue one route at a time, starting with MKV, then
+  MP4/MOV atoms and combined XMP edits. Verify stale-file refusals, attributes,
+  progress, queued edits, failure reporting and rename-after-success offscreen.
+- [ ] **M6.** Use shared metadata rules for `clone` and `convert`. Retain CLI
+  selection, dry runs, exit codes, destination protection and `--lossy`
+  consent. Check cross-container results and repeat writes.
+- [ ] **M7.** Compare M1 results, rerun CI checks and inspect fresh offscreen
+  captures. Remove redundant code, unused direct dependencies and obsolete
+  CI checkouts. Verify a clean build and document remaining tools and fallbacks.
+
+## Write-path safety audit
 
 Derived from `AUDIT_HANDOFF.md` (2026-09-03), re-checked against the tree on
 2026-09-25. Every code-level finding in the audit still reproduces; the write
@@ -10,7 +42,7 @@ every fail-open below.
 Items are in execution order. 1–6 together are roughly a day and close every
 genuine fail-open. Tick a box, cite the commit.
 
-## Do
+### Do
 
 - [x] **1. Fail closed in `probe_xmp`.** `src/tags/probe.rs` returns an empty
   map whenever exiftool prints nothing, without checking the exit status. A
@@ -70,7 +102,7 @@ genuine fail-open. Tick a box, cite the commit.
   §9.3, and reword CLAUDE.md invariant 3 to say why this path is the
   exception rather than contradicting it.
 
-## Deliberately not doing
+### Deliberately not doing
 
 Recorded so the next audit does not re-raise them.
 
