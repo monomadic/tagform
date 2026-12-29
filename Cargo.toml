@@ -10,8 +10,8 @@ name = "tagform"
 path = "src/main.rs"
 
 [dependencies]
-# Shared field definitions and pure metadata rules (migration M2).
-frontload = { git = "https://github.com/monomadic/frontload", rev = "6c933404af4b1248b8c4f4357b5b07a0b1075606" }
+# Shared field definitions and the raw tag comparison (migration M2–M3).
+frontload = { git = "https://github.com/monomadic/frontload", rev = "87ae9ff100d652a3e465ce71316c01a3bbbb8977" }
 # Matroska tags, read and written without touching the media (DESIGN §9.6).
 fastmkv = { path = "../fastmkv" }
 # The box tree, the extent map and the chunk-offset fixup for the native

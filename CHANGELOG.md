@@ -8,6 +8,7 @@ in `AGENTS.md`.
 
 ### Added
 
+- `tagform diff SOURCE COPY` compares stored metadata byte for byte, shows decoded values where available and flags incomplete reads.
 - A **Quality** row under Rating: a second five-point score, drawn as ticks,
   for how good the file is as a file, coloured by its verdict: red at one
   tick, orange at two or three, green at four or five. `h`/`l` and `0`-`5`

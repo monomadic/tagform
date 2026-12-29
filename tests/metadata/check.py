@@ -75,6 +75,12 @@ def check(binary, work, capture):
 
     if capture:
         screenshots(binary, work)
+    if not cli("diff", "ocean.mp4", "ocean.mp4").startswith("Metadata bytes match"):
+        raise RuntimeError("The same movie should compare equal")
+    if cli("diff", "segment.mkv", "salvaged.mkv", code=1):
+        raise RuntimeError("An ordinary difference should not produce a read error")
+    if "incomplete metadata" not in cli("diff", "damaged.mkv", "damaged.mkv", code=2):
+        raise RuntimeError("Partial coverage was mistaken for a complete match")
     if before != originals():
         raise RuntimeError("Read, dry run, preview or refused conversion changed media")
 
@@ -95,6 +101,14 @@ def check(binary, work, capture):
 
     if "DURATION" not in stream_tags("damaged.mkv") or "DURATION" in stream_tags(clone.name):
         raise RuntimeError("Expected M1 track duration difference after field cloning")
+    restored = clone.read_bytes()
+    diff = subprocess.run([binary, "diff", "damaged.mkv", clone.name], cwd=work,
+                          capture_output=True, text=True)
+    if (diff.returncode != 2 or "incomplete metadata" not in diff.stderr
+            or not all(key in diff.stdout for key in ["SimpleTag:ENCODER", "SimpleTag:DURATION"])):
+        raise RuntimeError(f"Missing salvage evidence\n{diff.stdout}{diff.stderr}")
+    if clone.read_bytes() != restored or (work / "damaged.mkv").read_bytes() != before["damaged.mkv"]:
+        raise RuntimeError("Diff wrote to a file")
     print(f"{len(schema['fields'])} fields, CLI snapshots, read-only checks and clone baseline passed")
 
 

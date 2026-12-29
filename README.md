@@ -77,10 +77,22 @@ tagform clip.mp4                 # open one file
 tagform show/*.mp4               # open a batch — bulk edit mode
 tagform --print-json clip.mp4    # what tagform sees, as JSON
 tagform --print-schema           # every field and the keys it reads/writes
+tagform diff orig.mp4 copy.mp4   # compare stored metadata bytes
 tagform clone orig.mp4 copy.mp4  # copy one file's tags onto others, headless
 tagform clone --only="title, tags" orig.mp4 *.interp.mp4
 tagform convert clip.mp4         # a Matroska copy beside it, tags and all
 ```
+
+`diff` compares the stored metadata records without writing either file.
+Each difference shows the record path, byte offset and length, with a name
+and decoded value when available. Moving intact metadata during faststart is
+fine. Changing its encoding, order within a tag list, target or XMP packet
+shows up even when the form displays the same value. The command checks
+tags and Matroska segment titles. It does not verify media packets.
+
+Exit 0 means a complete match, 1 means differences, and 2 means incomplete
+coverage or an error. On a damaged MKV, the index may still point to readable
+tags. The command shows those differences and exits 2 if the full scan failed.
 
 `clone` is for scripts that make a new file from an old one: an interpolated
 or re-encoded copy comes out of ffmpeg without the original's tags. It goes
