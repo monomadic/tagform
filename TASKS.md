@@ -24,8 +24,9 @@ with the comparison results.
 - [x] **M4.** Use Frontload `67787f1` for Matroska confirmation and clone dry
   runs. Compare both padding choices with the original writer. Guard pending
   journals, incomplete transfers and edits with no MKV mapping.
-- [ ] **M4.** Compare MP4/MOV previews, refusals and layout choices for both
-  `F` states. Keep a tested route for unsupported layouts.
+- [x] **M4.** Frontload `17a4429` selects the MP4/MOV route. Checked both
+  `F` states, XMP and ISO 6709 edits, ambiguous targets and the existing
+  compatibility writers on [generated fixtures](tests/metadata/README.md).
 - [ ] **M5.** Switch the queue one route at a time, starting with MKV, then
   MP4/MOV atoms and combined XMP edits. Verify stale-file refusals, attributes,
   progress, queued edits, failure reporting and rename-after-success offscreen.

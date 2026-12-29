@@ -26,6 +26,7 @@ in `AGENTS.md`.
 
 ### Fixed
 
+- MP4 and MOV files with ambiguous metadata tables or conflicting copies of a key open read only, so a write cannot silently pick one copy.
 - Preview and save now stop for pending Frontload recovery, and Matroska previews refuse XMP properties with no tag mapping.
 
 - Opening a file now fails if it changes during the read or if ExifTool returns a malformed result.

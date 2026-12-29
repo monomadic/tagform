@@ -1354,3 +1354,93 @@ fn a_journal_appearing_after_probe_blocks_previews_and_confirmed_writes() {
         std::fs::remove_file(journal).unwrap();
     }
 }
+
+#[test]
+fn movie_preview_matches_the_compatibility_routes_without_writing() {
+    let dir = workspace("preview-movie");
+    let mdta = tagged(&dir, "tail.mp4");
+    let xmp = tagged(&dir, "xmp.mp4");
+    exiftool(&["-XMP-dc:Title=Other", "--", xmp.to_str().unwrap()]);
+    let apple = generate(&dir, "camera.mov", &["-metadata", "title=Original"]);
+    let fragment = generate(
+        &dir,
+        "fragment.mp4",
+        &[
+            "-movflags",
+            "frag_keyframe+empty_moov",
+            "-metadata",
+            "title=Original",
+        ],
+    );
+    exiftool(&["-XMP-dc:Title=Other", "--", apple.to_str().unwrap()]);
+    let iso = "+12.34500-123.45600+004.0/";
+    for path in [mdta, xmp, apple, fragment] {
+        let before = std::fs::read(&path).unwrap();
+        let file = probe::probe(&path).unwrap();
+        let native = crate::tags::native::survey(&path).unwrap().is_some();
+        for faststart in [false, true] {
+            for (key, value) in [
+                ("title", "New"),
+                ("coordinates", iso),
+                ("location", "Lisbon"),
+                ("genre", "Drama"),
+            ] {
+                let p = plan::build(&file, &staged(&[(key, value)]), faststart);
+                assert!(p.refusal.is_none(), "{path:?} {:?}", p.refusal);
+                let in_place = p.atoms.iter().all(|(k, _)| {
+                    file.atoms.contains_key(&k.to_ascii_lowercase())
+                        && plan::exiftool_name(k).is_some()
+                });
+                let old = if in_place && (!faststart || atoms::layout(&path).is_faststart()) {
+                    Writer::Exiftool
+                } else if native {
+                    Writer::Native
+                } else if !file.xmp.is_empty() || !p.xmp.is_empty() {
+                    Writer::TwoPass
+                } else {
+                    Writer::Ffmpeg
+                };
+                assert_eq!(p.writer, old, "{path:?} {key} faststart={faststart}");
+                if key == "coordinates" {
+                    assert_eq!(
+                        p.atoms,
+                        [("com.apple.quicktime.location.ISO6709".into(), iso.into())]
+                    );
+                }
+                if key == "title" && !file.xmp.is_empty() {
+                    assert_eq!(p.xmp, [("XMP-dc:Title".into(), vec!["New".into()])]);
+                }
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
+fn ambiguous_movie_tables_are_readable_but_not_writable() {
+    let dir = workspace("ambiguous-movie");
+    let path = generate(
+        &dir,
+        "duplicate.mp4",
+        &[
+            "-movflags",
+            "use_metadata_tags",
+            "-metadata",
+            "title=First",
+            "-metadata",
+            "other=Second",
+        ],
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at = bytes.windows(9).position(|w| w == b"mdtaother").unwrap();
+    bytes[at + 4..at + 9].copy_from_slice(b"title");
+    std::fs::write(&path, &bytes).unwrap();
+    let file = probe::probe(&path).unwrap();
+    assert!(file.read_only().unwrap().contains("ambiguous"));
+    for faststart in [false, true] {
+        let p = plan::build(&file, &staged(&[("title", "New")]), faststart);
+        assert_eq!(p.writer, Writer::Refused);
+        assert!(write::execute(&p, &file.xmp, &mut |_| {}).is_err());
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}

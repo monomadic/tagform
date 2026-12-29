@@ -246,6 +246,7 @@ pub fn execute(
         Writer::Ffmpeg => remux(plan, None, on),
         Writer::TwoPass => remux(plan, Some(xmp_snapshot), on),
         Writer::Matroska => matroska(plan, on),
+        Writer::Refused => Err(WriteError::Failed(anyhow!("no approved write route"))),
     }
 }
 

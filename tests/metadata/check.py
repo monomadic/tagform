@@ -34,20 +34,21 @@ def compare(name, actual, output):
 def screenshots(binary, work):
     scripts = ROOT / "docs/screenshots"
     env = dict(os.environ, HOME=str(work), COLS="106", ROWS="36")
-    for name, keys, expected in [
-        ("form", [], "XMP title"),
-        ("partial", [], "Read only · damaged.mkv"),
-        ("mixed", [], "multiple values (2 files)"),
-        ("plan", ["j" * 10, "m", "w"], "sea, surf, sand"),
+    pair = ["ocean.mp4", "segment.mkv"]
+    merge = ["j" * 10, "m", "w"]
+    for name, files, keys, expected in [
+        ("form", ["ocean.mp4"], [], "XMP title"),
+        ("partial", ["damaged.mkv"], [], "Read only · damaged.mkv"),
+        ("ambiguous", ["duplicate.mp4"], [], "Read only · duplicate.mp4 · ambiguous"),
+        ("mixed", pair, [], "multiple values (2 files)"),
+        ("plan", pair, merge, "sea, surf, sand"),
+        ("plan-off", pair, ["F", *merge], "faststart/pad off"),
     ]:
-        files = ["ocean.mp4"] if name == "form" else ["ocean.mp4", "segment.mkv"]
-        if name == "partial":
-            files = ["damaged.mkv"]
         run(work, sys.executable, scripts / "shot.py", name + ".json", json.dumps(keys),
             binary, "--no-thumbnail", *files, env=env)
         grid = json.loads((work / (name + ".json")).read_text())
         screen = "\n".join("".join(cell[0] for cell in row) for row in grid)
-        if expected not in screen or (name == "plan" and "Write 2 files" not in screen):
+        if expected not in screen or (name.startswith("plan") and "Write 2 files" not in screen):
             raise RuntimeError(f"{name} did not reach expected state\n{screen}")
         run(work, sys.executable, scripts / "render.py", name + ".json", name + ".svg")
         run(work, "rsvg-convert", name + ".svg", "-o", name + ".png")
@@ -63,6 +64,12 @@ def check(binary, work, capture):
     def originals():
         return {p.name: p.read_bytes() for p in work.glob("*") if p.suffix in (".mp4", ".mkv")}
 
+    # A second entry named quality with a different value. Leave the item
+    # payloads and offsets alone so this stays a readable movie.
+    movie = (work / "ocean.mp4").read_bytes()
+    if movie.count(b"mdtaencoder") != 1 or movie.count(b"mdtaquality") != 1:
+        raise RuntimeError("Expected one encoder and one quality key")
+    (work / "duplicate.mp4").write_bytes(movie.replace(b"mdtaencoder", b"mdtaquality"))
     before = originals()
     schema = json.loads(cli("--print-schema"))
     cases = {
@@ -91,6 +98,8 @@ def check(binary, work, capture):
     for flags in [("--dry-run",), ()]:
         if "read-only metadata" not in cli("clone", *flags, "ocean.mp4", "damaged.mkv", code=1):
             raise RuntimeError("Incomplete target was offered for editing")
+        if "ambiguous" not in cli("clone", *flags, "segment.mkv", "duplicate.mp4", code=1):
+            raise RuntimeError("Ambiguous target was offered for editing")
     for name in ("segment.mkv", "ocean.mp4"):
         journal = work / ("." + name + ".frontload-journal")
         journal.write_bytes(b"pending")

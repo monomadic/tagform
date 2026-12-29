@@ -48,3 +48,8 @@ The M4 replay also checks both Matroska padding preferences. On the salvaged
 target, padding requires a copy while `--no-faststart` fits the same tags
 in place. Temporary pending journals on each container must survive a
 refused dry run byte for byte.
+
+The movie preview test compares 32 choices across four files, four edits
+and both faststart settings. The replay also creates a movie with two
+`quality` keys on a disposable copy. It must open read only and refuse
+edits. Inspect `ambiguous.png` and `plan-off.png` alongside the M1 captures.

@@ -1,8 +1,7 @@
 //! Deciding what to write, and which tool should write it (DESIGN §9.1, §9.2).
 //!
-//! Nothing here touches disk. The plan is built, shown for confirmation, and
-//! only then executed -- mp4-tui-tagger's staging model, which is the reason
-//! that script is trustworthy.
+//! Frontload inspects the source without recovering journals. The form
+//! supplies its ExifTool capabilities and translates each route for display.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -55,9 +54,8 @@ pub const EXIFTOOL_KEY_NAMES: &[(&str, &str)] = &[
     ("date_added", "DateAdded"),
 ];
 
-/// Keys a plan sends through a rewrite even when the file already has them:
-/// the ones an in-place write would not round-trip. See beside the table.
-pub const REWRITE_ONLY_KEYS: &[&str] = &["com.apple.quicktime.location.ISO6709"];
+#[cfg(test)]
+use frontload::metadata::tagform::REWRITE_ONLY_KEYS;
 
 pub fn exiftool_name(key: &str) -> Option<&'static str> {
     EXIFTOOL_KEY_NAMES
@@ -81,6 +79,8 @@ pub enum Writer {
     /// A Matroska file, which none of the others can touch (DESIGN §9.6).
     /// Edits the tags where they are, or copies the file to make room.
     Matroska,
+    /// A failed preview cannot select a writer.
+    Refused,
 }
 
 impl Writer {
@@ -91,6 +91,7 @@ impl Writer {
             Writer::Ffmpeg => "remux",
             Writer::TwoPass => "remux + restore XMP",
             Writer::Matroska => "matroska",
+            Writer::Refused => "read only",
         }
     }
 }
@@ -157,7 +158,11 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
         return FilePlan {
             path: file.path.clone(),
             fingerprint: file.fingerprint.clone(),
-            writer: Writer::Matroska,
+            writer: if refusal.is_some() {
+                Writer::Refused
+            } else {
+                Writer::Matroska
+            },
             atoms,
             xmp,
             faststart: want_faststart,
@@ -170,59 +175,26 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
     }
 
     let layout = crate::tags::atoms::layout(&file.path);
-    // Probed names are lower-cased; a reverse-DNS key is planned in its own
-    // case, and must not read as new on a file that already has it.
-    let adds_new_key = atoms
-        .iter()
-        .any(|(k, _)| !file.atoms.contains_key(&k.to_ascii_lowercase()));
-    let unwritable_in_place = atoms
-        .iter()
-        .any(|(k, _)| exiftool_name(k).is_none() || REWRITE_ONLY_KEYS.contains(&k.as_str()));
-    let has_xmp = !file.xmp.is_empty();
-    // Only a remux can move the moov atom.
-    let needs_remux_for_faststart = want_faststart && !layout.is_faststart();
-
-    // The native writer handles everything the remux was for, without the two
-    // losses that made the remux a last resort. It declines some layouts
-    // (DESIGN §9.5), and ffmpeg stays the fallback for those.
-    let native = crate::tags::native::survey(&file.path)
-        .ok()
-        .flatten()
-        .is_some();
-
-    let (writer, why) = if !adds_new_key && !unwritable_in_place && !needs_remux_for_faststart {
-        (Writer::Exiftool, "no new keys; keeps XMP, inode and xattrs")
-    } else if native {
-        (
-            Writer::Native,
-            if adds_new_key {
-                "adds a key by rewriting the container; keeps XMP and every track"
-            } else {
-                "rewrites the container; keeps XMP and every track"
-            },
-        )
-    } else if has_xmp || !xmp.is_empty() {
-        // A bare remux writes atoms and nothing else, so a plan with XMP in it
-        // -- a Place typed on a file that has none yet -- would report success
-        // having dropped it. The second pass is what writes and verifies it.
-        (
-            Writer::TwoPass,
-            if !has_xmp {
-                "remux for the keys, then exiftool for the XMP a remux cannot write"
-            } else if adds_new_key {
-                "adds a key, and a bare remux would destroy this file's XMP"
-            } else {
-                "faststart needs a remux, and that would destroy this file's XMP"
-            },
-        )
-    } else if adds_new_key {
-        (Writer::Ffmpeg, "adds a key an in-place write cannot")
-    } else if unwritable_in_place {
-        (Writer::Ffmpeg, "a key exiftool cannot write in place")
-    } else {
-        (Writer::Ffmpeg, "faststart needs a remux")
+    let edit = tagform::MovieEdit {
+        existing: &file.atoms,
+        atoms: &atoms,
+        has_xmp: !file.xmp.is_empty(),
+        edits_xmp: !xmp.is_empty(),
+        move_index: want_faststart && !layout.is_faststart(),
+        can_update: |key| exiftool_name(key).is_some(),
     };
-
+    let preview = match &file.fingerprint {
+        Some(source) => source.preview_movie(&file.path, &edit),
+        // Synthetic rows in unit tests have no container to inspect.
+        None => Ok(edit.route(false)),
+    };
+    let (writer, why, refusal) = match preview {
+        Ok(route) => {
+            let (writer, why) = movie_writer(route, edit.has_xmp);
+            (writer, why, None)
+        }
+        Err(e) => (Writer::Refused, "read only", Some(e.to_string())),
+    };
     FilePlan {
         path: file.path.clone(),
         fingerprint: file.fingerprint.clone(),
@@ -232,14 +204,53 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
         faststart: want_faststart,
         layout,
         why,
-        refusal: file
-            .fingerprint
-            .as_ref()
-            .and_then(|source| match source.is_current(&file.path) {
-                Ok(true) => None,
-                Ok(false) => Some("file changed, reopen it before editing".into()),
-                Err(e) => Some(e.to_string()),
-            }),
+        refusal,
+    }
+}
+
+fn movie_writer(route: tagform::MovieRoute, has_xmp: bool) -> (Writer, &'static str) {
+    use tagform::{MovieRoute, RewriteReason};
+    match route {
+        MovieRoute::InPlace => (Writer::Exiftool, "no new keys; keeps XMP, inode and xattrs"),
+        MovieRoute::Rewrite { adds_key } => (
+            Writer::Native,
+            if adds_key {
+                "adds a key by rewriting the container; keeps XMP and every track"
+            } else {
+                "rewrites the container; keeps XMP and every track"
+            },
+        ),
+        MovieRoute::Remux {
+            reason,
+            restore_xmp: true,
+        } => (
+            Writer::TwoPass,
+            match reason {
+                _ if !has_xmp => {
+                    "remux for the keys, then exiftool for the XMP a remux cannot write"
+                }
+                RewriteReason::NewKey => {
+                    "adds a key, and a bare remux would destroy this file's XMP"
+                }
+                RewriteReason::UnsupportedKey => {
+                    "a key needs a remux, and a bare remux would destroy this file's XMP"
+                }
+                RewriteReason::FastStart => {
+                    "faststart needs a remux, and that would destroy this file's XMP"
+                }
+            },
+        ),
+        MovieRoute::Remux {
+            reason,
+            restore_xmp: false,
+        } => (
+            Writer::Ffmpeg,
+            match reason {
+                RewriteReason::NewKey => "adds a key an in-place write cannot",
+                RewriteReason::UnsupportedKey => "a key exiftool cannot write in place",
+                RewriteReason::FastStart => "faststart needs a remux",
+            },
+        ),
     }
 }
 

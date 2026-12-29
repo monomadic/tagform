@@ -63,7 +63,7 @@ impl FileTags {
         tagform::dispute(f, &self.atoms, &self.xmp)
     }
 
-    /// An incomplete read can supply values to a clone but cannot
+    /// A partial or ambiguous read may supply values to a clone but cannot
     /// authorise edits to the source file.
     pub fn read_only(&self) -> Option<&str> {
         self.fingerprint.as_ref()?.read_only()

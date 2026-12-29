@@ -70,7 +70,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<i32> {
     let src = probe(&opts.source).context("reading the source")?;
     if let Some(reason) = src.read_only() {
         eprintln!(
-            "tagform: {}: using partial metadata: {reason}",
+            "tagform: {}: using read-only metadata: {reason}",
             opts.source.display()
         );
     }

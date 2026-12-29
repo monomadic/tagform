@@ -349,6 +349,11 @@ reads the container tags. Tagform supplies ExifTool for XMP and ffprobe for
 movie header dates and uncommon or ambiguous values. Every movie write still
 gets an independent ffprobe check.
 
+If duplicate boxes or conflicting keys make the write destination ambiguous,
+the movie opens read only. A pending Frontload journal needs recovery before
+you reopen the file. Opening the form and running `clone --dry-run` leave
+the journal untouched.
+
 **3. An ffmpeg remux destroys XMP** — totally, silently, with no flag to
 prevent it — **and cannot carry an iPhone clip's timed-metadata tracks**. That
 is why the writer chooses its backend from the file's *contents*, never from a
