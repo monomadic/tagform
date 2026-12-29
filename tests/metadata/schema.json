@@ -1,0 +1,462 @@
+{
+  "fields": [
+    {
+      "id": "category",
+      "label": "Category",
+      "control": "enum",
+      "mdta": [
+        "category"
+      ],
+      "read": [
+        "category"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "variant",
+      "label": "Variant",
+      "control": "enum",
+      "mdta": [
+        "variant"
+      ],
+      "read": [
+        "variant",
+        "type"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "title",
+      "label": "Title",
+      "control": "text",
+      "mdta": [
+        "title"
+      ],
+      "read": [
+        "title"
+      ],
+      "xmp": [
+        "XMP-dc:Title"
+      ],
+      "ilst": "©nam",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "orientation",
+      "label": "Orientation",
+      "control": "enum",
+      "mdta": [
+        "orientation"
+      ],
+      "read": [
+        "orientation"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": true,
+      "numeric": false
+    },
+    {
+      "id": "track",
+      "label": "Track",
+      "control": "text",
+      "mdta": [
+        "track"
+      ],
+      "read": [
+        "track"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": true,
+      "adult_only": false,
+      "numeric": true
+    },
+    {
+      "id": "actors",
+      "label": "Actors",
+      "control": "list",
+      "mdta": [
+        "actors",
+        "artist"
+      ],
+      "read": [
+        "actors",
+        "cast",
+        "artist"
+      ],
+      "xmp": [
+        "XMP-iptcExt:PersonInImage"
+      ],
+      "ilst": "©ART",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "artist",
+      "label": "Artist",
+      "control": "text",
+      "mdta": [
+        "artist"
+      ],
+      "read": [
+        "artist"
+      ],
+      "xmp": [],
+      "ilst": "©ART",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "rating",
+      "label": "Rating",
+      "control": "stars",
+      "mdta": [
+        "rating"
+      ],
+      "read": [
+        "rating"
+      ],
+      "xmp": [
+        "XMP-xmp:Rating"
+      ],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "quality",
+      "label": "Quality",
+      "control": "ticks",
+      "mdta": [
+        "quality"
+      ],
+      "read": [
+        "quality"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "description",
+      "label": "Description",
+      "control": "textarea",
+      "mdta": [
+        "description"
+      ],
+      "read": [
+        "description"
+      ],
+      "xmp": [
+        "XMP-dc:Description"
+      ],
+      "ilst": "desc",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "url",
+      "label": "URL",
+      "control": "url",
+      "mdta": [
+        "webpage_url",
+        "source_url",
+        "purl",
+        "comment",
+        "original_url"
+      ],
+      "read": [
+        "webpage_url",
+        "source_url",
+        "purl",
+        "original_url",
+        "comment"
+      ],
+      "xmp": [],
+      "ilst": "purl",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "channel",
+      "label": "Channel",
+      "control": "text",
+      "mdta": [
+        "channel",
+        "album_artist",
+        "album"
+      ],
+      "read": [
+        "channel",
+        "album_artist",
+        "album"
+      ],
+      "xmp": [
+        "XMP-xmpDM:Album"
+      ],
+      "ilst": "aART",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "tags",
+      "label": "Tags",
+      "control": "hashtags",
+      "mdta": [
+        "keywords"
+      ],
+      "read": [
+        "keywords",
+        "keyw"
+      ],
+      "xmp": [
+        "XMP-dc:Subject"
+      ],
+      "ilst": "keyw",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "genre",
+      "label": "Genre",
+      "control": "text",
+      "mdta": [
+        "genre"
+      ],
+      "read": [
+        "genre"
+      ],
+      "xmp": [],
+      "ilst": "©gen",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "kind",
+      "label": "Kind",
+      "control": "enum",
+      "mdta": [
+        "media_type"
+      ],
+      "read": [
+        "media_type"
+      ],
+      "xmp": [],
+      "ilst": "stik",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "date",
+      "label": "Date",
+      "control": "date",
+      "mdta": [
+        "date"
+      ],
+      "read": [
+        "date",
+        "com.apple.quicktime.creationdate",
+        "creation_time"
+      ],
+      "xmp": [
+        "XMP-xmp:CreateDate"
+      ],
+      "ilst": "©day",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "date_added",
+      "label": "Date Added",
+      "control": "date",
+      "mdta": [
+        "date_added"
+      ],
+      "read": [
+        "date_added"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "synopsis",
+      "label": "Synopsis",
+      "control": "textarea",
+      "mdta": [
+        "synopsis"
+      ],
+      "read": [
+        "synopsis"
+      ],
+      "xmp": [],
+      "ilst": "ldes",
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "origin",
+      "label": "Origin",
+      "control": "text",
+      "mdta": [
+        "origin"
+      ],
+      "read": [
+        "origin"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "location_place",
+      "label": "Place",
+      "control": "text",
+      "mdta": [],
+      "read": [],
+      "xmp": [
+        "XMP-iptcExt:LocationCreatedSublocation"
+      ],
+      "ilst": null,
+      "footage_only": false,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "location",
+      "label": "Location",
+      "control": "text",
+      "mdta": [],
+      "read": [],
+      "xmp": [
+        "XMP-iptcExt:LocationCreatedCity"
+      ],
+      "ilst": null,
+      "footage_only": true,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "coordinates",
+      "label": "Coordinates",
+      "control": "text",
+      "mdta": [
+        "com.apple.quicktime.location.ISO6709"
+      ],
+      "read": [
+        "com.apple.quicktime.location.iso6709",
+        "location",
+        "location-eng"
+      ],
+      "xmp": [],
+      "ilst": null,
+      "footage_only": true,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "location_state",
+      "label": "State",
+      "control": "text",
+      "mdta": [],
+      "read": [],
+      "xmp": [
+        "XMP-iptcExt:LocationCreatedProvinceState"
+      ],
+      "ilst": null,
+      "footage_only": true,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "location_country",
+      "label": "Country",
+      "control": "text",
+      "mdta": [],
+      "read": [],
+      "xmp": [
+        "XMP-iptcExt:LocationCreatedCountryName"
+      ],
+      "ilst": null,
+      "footage_only": true,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    },
+    {
+      "id": "preserved_name",
+      "label": "Original name",
+      "control": "readonly",
+      "mdta": [],
+      "read": [],
+      "xmp": [
+        "XMP-xmpMM:PreservedFileName"
+      ],
+      "ilst": null,
+      "footage_only": true,
+      "clip_only": false,
+      "adult_only": false,
+      "numeric": false
+    }
+  ],
+  "junk_keys": [
+    "major_brand",
+    "minor_version",
+    "compatible_brands",
+    "encoder",
+    "handler_name",
+    "vendor_id"
+  ]
+}

@@ -1,0 +1,334 @@
+{
+  "single": {
+    "files": [
+      "ocean.mp4"
+    ],
+    "fields": {
+      "actors": {
+        "label": "Actors",
+        "control": "list",
+        "state": "absent"
+      },
+      "artist": {
+        "label": "Artist",
+        "control": "text",
+        "state": "absent"
+      },
+      "category": {
+        "label": "Category",
+        "control": "enum",
+        "state": "absent"
+      },
+      "channel": {
+        "label": "Channel",
+        "control": "text",
+        "state": "absent"
+      },
+      "date": {
+        "label": "Date",
+        "control": "date",
+        "state": "absent"
+      },
+      "date_added": {
+        "label": "Date Added",
+        "control": "date",
+        "state": "absent"
+      },
+      "description": {
+        "label": "Description",
+        "control": "textarea",
+        "state": "absent"
+      },
+      "genre": {
+        "label": "Genre",
+        "control": "text",
+        "state": "absent"
+      },
+      "kind": {
+        "label": "Kind",
+        "control": "enum",
+        "state": "absent"
+      },
+      "location": {
+        "label": "Location",
+        "control": "text",
+        "state": "same",
+        "value": "Lisbon"
+      },
+      "location_place": {
+        "label": "Place",
+        "control": "text",
+        "state": "absent"
+      },
+      "origin": {
+        "label": "Origin",
+        "control": "text",
+        "state": "absent"
+      },
+      "quality": {
+        "label": "Quality",
+        "control": "ticks",
+        "state": "same",
+        "value": "5"
+      },
+      "rating": {
+        "label": "Rating",
+        "control": "stars",
+        "state": "same",
+        "value": "4"
+      },
+      "synopsis": {
+        "label": "Synopsis",
+        "control": "textarea",
+        "state": "absent"
+      },
+      "tags": {
+        "label": "Tags",
+        "control": "hashtags",
+        "state": "same",
+        "value": [
+          "sea",
+          "surf"
+        ]
+      },
+      "title": {
+        "label": "Title",
+        "control": "text",
+        "state": "same",
+        "value": "XMP title"
+      },
+      "url": {
+        "label": "URL",
+        "control": "url",
+        "state": "same",
+        "value": "https://example.com/ocean"
+      },
+      "variant": {
+        "label": "Variant",
+        "control": "enum",
+        "state": "absent"
+      }
+    },
+    "custom": {
+      "custom:com.example.device": {
+        "state": "same",
+        "value": "camera"
+      },
+      "custom:custom_test": {
+        "state": "same",
+        "value": "extra data"
+      }
+    },
+    "ilst_lossy": [
+      "rating",
+      "quality",
+      "location"
+    ],
+    "disputes": [
+      {
+        "file": "ocean.mp4",
+        "field": "title",
+        "xmp": "XMP title",
+        "atom": "New title"
+      },
+      {
+        "file": "ocean.mp4",
+        "field": "rating",
+        "xmp": "4",
+        "atom": "3"
+      }
+    ]
+  },
+  "mixed": {
+    "files": [
+      "ocean.mp4",
+      "segment.mkv"
+    ],
+    "fields": {
+      "actors": {
+        "label": "Actors",
+        "control": "list",
+        "state": "absent"
+      },
+      "artist": {
+        "label": "Artist",
+        "control": "text",
+        "state": "absent"
+      },
+      "category": {
+        "label": "Category",
+        "control": "enum",
+        "state": "absent"
+      },
+      "channel": {
+        "label": "Channel",
+        "control": "text",
+        "state": "absent"
+      },
+      "date": {
+        "label": "Date",
+        "control": "date",
+        "state": "absent"
+      },
+      "date_added": {
+        "label": "Date Added",
+        "control": "date",
+        "state": "absent"
+      },
+      "description": {
+        "label": "Description",
+        "control": "textarea",
+        "state": "absent"
+      },
+      "genre": {
+        "label": "Genre",
+        "control": "text",
+        "state": "absent"
+      },
+      "kind": {
+        "label": "Kind",
+        "control": "enum",
+        "state": "absent"
+      },
+      "location": {
+        "label": "Location",
+        "control": "text",
+        "state": "mixed",
+        "values": [
+          "Lisbon",
+          null
+        ]
+      },
+      "location_place": {
+        "label": "Place",
+        "control": "text",
+        "state": "absent"
+      },
+      "origin": {
+        "label": "Origin",
+        "control": "text",
+        "state": "absent"
+      },
+      "quality": {
+        "label": "Quality",
+        "control": "ticks",
+        "state": "mixed",
+        "values": [
+          "5",
+          null
+        ]
+      },
+      "rating": {
+        "label": "Rating",
+        "control": "stars",
+        "state": "mixed",
+        "values": [
+          "4",
+          null
+        ]
+      },
+      "synopsis": {
+        "label": "Synopsis",
+        "control": "textarea",
+        "state": "absent"
+      },
+      "tags": {
+        "label": "Tags",
+        "control": "hashtags",
+        "state": "mixed",
+        "values": [
+          [
+            "sea",
+            "surf"
+          ],
+          [
+            "sand",
+            "surf"
+          ]
+        ]
+      },
+      "title": {
+        "label": "Title",
+        "control": "text",
+        "state": "mixed",
+        "values": [
+          "XMP title",
+          "Segment title"
+        ]
+      },
+      "url": {
+        "label": "URL",
+        "control": "url",
+        "state": "mixed",
+        "values": [
+          "https://example.com/ocean",
+          null
+        ]
+      },
+      "variant": {
+        "label": "Variant",
+        "control": "enum",
+        "state": "absent"
+      }
+    },
+    "custom": {
+      "custom:com.example.device": {
+        "state": "mixed",
+        "values": [
+          "camera",
+          null
+        ]
+      },
+      "custom:custom_test": {
+        "state": "mixed",
+        "values": [
+          "extra data",
+          null
+        ]
+      }
+    },
+    "ilst_lossy": [
+      "rating",
+      "quality",
+      "location"
+    ],
+    "disputes": [
+      {
+        "file": "ocean.mp4",
+        "field": "title",
+        "xmp": "XMP title",
+        "atom": "New title"
+      },
+      {
+        "file": "ocean.mp4",
+        "field": "rating",
+        "xmp": "4",
+        "atom": "3"
+      }
+    ]
+  },
+  "clone": [
+    "segment.mkv: would write via matroska (the tags fit in the room the file has for them)",
+    "  comment = https://example.com/ocean",
+    "  custom_test = extra data",
+    "  keywords = sea, surf",
+    "  original_url = https://example.com/ocean",
+    "  purl = https://example.com/ocean",
+    "  quality = 5",
+    "  rating = 4",
+    "  source_url = https://example.com/ocean",
+    "  title = XMP title",
+    "  webpage_url = https://example.com/ocean",
+    "  XMP-iptcExt:LocationCreatedCity = Lisbon"
+  ],
+  "restore": [
+    "salvaged.mkv: would write via matroska (copies the file with its tags at the front and room after them)",
+    "  custom_test = extra data",
+    "  keywords = water, waves",
+    "  quality = 5"
+  ],
+  "refusal": [
+    "tagform: ocean.mp4: a Matroska file cannot hold everything this one does; --lossy converts without:",
+    "  key com.example.device"
+  ]
+}

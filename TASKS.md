@@ -8,7 +8,7 @@ Capture M1 before changing dependencies. For each subsequent stage, pin the
 tested Frontload Git revision, commit the lockfile and record both revisions
 with the comparison results.
 
-- [ ] **M1.** Capture all 25 schema entries, single and mixed JSON, clone dry
+- [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
   runs, conversion refusals and offscreen form and plan screenshots. Include
   conflicting MKV and XMP titles on generated files.
 - [ ] **M2.** Bind labels, controls and profile visibility to shared field IDs.

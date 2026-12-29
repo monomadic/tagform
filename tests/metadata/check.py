@@ -1,0 +1,115 @@
+"""Compare Tagform with the recorded M1 CLI contract on Frontload's generated files."""
+
+import argparse
+import difflib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+
+
+def run(directory, *args, code=0, env=None):
+    result = subprocess.run(args, cwd=directory, capture_output=True, text=True, env=env)
+    if result.returncode != code:
+        raise RuntimeError(f"{args} exited {result.returncode}, expected {code}\n"
+                           f"{result.stdout}{result.stderr}")
+    return result.stderr if code else result.stdout
+
+
+def compare(name, actual, output):
+    expected = json.loads((HERE / name).read_text())
+    if actual != expected:
+        def lines(data):
+            return json.dumps(data, sort_keys=True, indent=2).splitlines(True)
+        sys.stderr.writelines(difflib.unified_diff(lines(expected), lines(actual),
+                                                   name, str(output / name)))
+        raise RuntimeError(f"{name} differs from M1")
+
+
+def screenshots(binary, work):
+    scripts = ROOT / "docs/screenshots"
+    env = dict(os.environ, HOME=str(work), COLS="106", ROWS="36")
+    for name, keys, expected in [
+        ("form", [], "XMP title"),
+        ("mixed", [], "multiple values (2 files)"),
+        ("plan", ["j" * 10, "m", "w"], "sea, surf, sand"),
+    ]:
+        files = ["ocean.mp4"] if name == "form" else ["ocean.mp4", "segment.mkv"]
+        run(work, sys.executable, scripts / "shot.py", name + ".json", json.dumps(keys),
+            binary, "--no-thumbnail", *files, env=env)
+        grid = json.loads((work / (name + ".json")).read_text())
+        screen = "\n".join("".join(cell[0] for cell in row) for row in grid)
+        if expected not in screen or (name == "plan" and "Write 2 files" not in screen):
+            raise RuntimeError(f"{name} did not reach expected state\n{screen}")
+        run(work, sys.executable, scripts / "render.py", name + ".json", name + ".svg")
+        run(work, "rsvg-convert", name + ".svg", "-o", name + ".png")
+
+
+def check(binary, work, capture):
+    def cli(*args, code=0):
+        return run(work, binary, *args, code=code)
+
+    def report(*files):
+        return json.loads(cli("--print-json", *files))
+
+    def originals():
+        return {p.name: p.read_bytes() for p in work.glob("*") if p.suffix in (".mp4", ".mkv")}
+
+    before = originals()
+    schema = json.loads(cli("--print-schema"))
+    cases = {
+        "single": report("ocean.mp4"),
+        "mixed": report("ocean.mp4", "segment.mkv"),
+        "clone": cli("clone", "--dry-run", "ocean.mp4", "segment.mkv").splitlines(),
+        "restore": cli("clone", "--dry-run", "damaged.mkv", "salvaged.mkv").splitlines(),
+        "refusal": cli("convert", "ocean.mp4", code=1).splitlines(),
+    }
+    for name, data in [("schema.json", schema), ("cases.json", cases)]:
+        (work / name).write_text(json.dumps(data, indent=2) + "\n")
+        compare(name, data, work)
+
+    if capture:
+        screenshots(binary, work)
+    if before != originals():
+        raise RuntimeError("Read, dry run, preview or refused conversion changed media")
+
+    # A successful field clone cannot certify preservation of raw tags.
+    clone = work / "clone.mkv"
+    clone.write_bytes(before["salvaged.mkv"])
+    cli("clone", "damaged.mkv", clone.name)
+    src, dst = report("damaged.mkv"), report(clone.name)
+    if src["fields"] != dst["fields"] or src["custom"] != dst["custom"]:
+        raise RuntimeError("Cloned field or custom values differ")
+    if not cli("clone", "--dry-run", "damaged.mkv", clone.name).endswith(": already matches\n"):
+        raise RuntimeError("Repeated clone proposed another edit")
+
+    def stream_tags(name):
+        result = run(work, "ffprobe", "-v", "error", "-show_entries", "stream_tags",
+                     "-of", "json", "--", name)
+        return json.loads(result)["streams"][0].get("tags", {})
+
+    if "DURATION" not in stream_tags("damaged.mkv") or "DURATION" in stream_tags(clone.name):
+        raise RuntimeError("Expected M1 track duration difference after field cloning")
+    print(f"{len(schema['fields'])} fields, CLI snapshots, read-only checks and clone baseline passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--frontload", type=Path, default=ROOT.parent / "frontload")
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/tagform")
+    parser.add_argument("--capture", type=Path, help="new directory for fixtures, CLI results and offscreen PNGs")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (args.capture or Path(tmp) / "fixtures").absolute()
+        run(args.frontload, "cargo", "test", "--locked", "-p", "frontload", "--test", "tagform",
+            env=dict(os.environ, TAGFORM_M1_DIR=str(work)))
+        check(args.binary.resolve(strict=True), work, bool(args.capture))
+
+
+if __name__ == "__main__":
+    main()
