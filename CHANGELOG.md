@@ -18,11 +18,15 @@ in `AGENTS.md`.
 
 ### Changed
 
+- Partially readable Matroska files now show a read-only warning. You can copy recovered fields from them, but writes and clone dry runs targeting them are refused.
+
 - The Kind row is hidden on files whose Category is Adult, Footage, Tutorial,
   Meme, Texture or Live Visual. The key is still read and written back; an
   edit to it shows the row again.
 
 ### Fixed
+
+- Opening a file now fails if it changes during the read or if ExifTool returns a malformed result.
 
 - Staging Actors and Artist with different values is refused before the
   write, with a note naming both fields, since both are stored in the

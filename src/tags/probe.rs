@@ -1,11 +1,8 @@
-//! Reading tags. Two readers, always (DESIGN §4.1).
+//! Read the shared Frontload snapshot for the form (DESIGN §4.1).
 //!
-//! ffprobe cannot see XMP — measured, docs/CONTAINER.md §2. A file carrying all
-//! six of rename-footage's XMP fields reports exactly the same format_tags as
-//! one carrying none. Reading with ffprobe alone would report every footage file
-//! as having no people, no tags, no channel, no location and no rating, and the
-//! form would then offer to write that emptiness back. exiftool is a hard
-//! dependency of the read path, not an enhancement.
+//! MP4 and MOV require a successful ExifTool property read. An unreadable
+//! packet must never look like an empty one to a writer choosing a remux.
+//! Matroska uses the full tag walk and needs no external reader.
 
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
@@ -13,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::model::value::Value;
-use frontload::metadata::tagform;
+use frontload::metadata::{tagform, Values};
+pub use tagform::Source as Fingerprint;
 
 #[derive(Debug, Clone)]
 pub struct FileTags {
@@ -24,35 +22,10 @@ pub struct FileTags {
     /// older file would write stale values over newer ones. `None` only for
     /// a file built in a test.
     pub fingerprint: Option<Fingerprint>,
-    /// Container tags as ffprobe sees them, keys lower-cased.
+    /// File-wide container tags with lower-case keys.
     pub atoms: BTreeMap<String, Value>,
     /// XMP tags as exiftool sees them, keyed `XMP-<ns>:<Tag>`.
     pub xmp: BTreeMap<String, Value>,
-}
-
-/// Identity and shape, not content: dev/inode catch a replacement, size and
-/// mtime catch an edit. A hash would catch a same-size same-second rewrite
-/// too, at the cost of reading every file twice, and nothing that touches
-/// these files preserves the mtime but this tool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fingerprint {
-    pub dev: u64,
-    pub ino: u64,
-    pub len: u64,
-    pub mtime: Option<std::time::SystemTime>,
-}
-
-impl Fingerprint {
-    pub fn of(path: &Path) -> Result<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
-        Ok(Self {
-            dev: m.dev(),
-            ino: m.ino(),
-            len: m.len(),
-            mtime: m.modified().ok(),
-        })
-    }
 }
 
 impl FileTags {
@@ -89,34 +62,58 @@ impl FileTags {
     pub fn disputes(&self, f: &crate::model::schema::FieldDef) -> Option<(Value, Value)> {
         tagform::dispute(f, &self.atoms, &self.xmp)
     }
+
+    /// An incomplete read can supply values to a clone but cannot
+    /// authorise edits to the source file.
+    pub fn read_only(&self) -> Option<&str> {
+        self.fingerprint.as_ref()?.read_only()
+    }
+}
+
+struct Readers;
+
+impl tagform::Provider for Readers {
+    fn xmp(&self, path: &Path) -> Result<Values, frontload::Cause> {
+        probe_xmp(path).map_err(Into::into)
+    }
+
+    fn format_tags(&self, path: &Path) -> Result<Values, frontload::Cause> {
+        probe_atoms(path).map_err(Into::into)
+    }
 }
 
 pub fn probe(path: &Path) -> Result<FileTags> {
     if !path.is_file() {
         bail!("not a file: {}", path.display());
     }
-    // Matroska has no atoms and no XMP, and its tags are read where they
-    // will be written (DESIGN §9.6). ffprobe would do for display, but it
-    // folds the title and the tags into one list and says nothing of which
-    // spelling a name had.
-    if crate::tags::mkv::is_matroska(path) {
-        let read =
-            crate::tags::mkv::read(path).with_context(|| format!("reading {}", path.display()))?;
-        return Ok(FileTags {
-            path: path.to_path_buf(),
-            fingerprint: Some(Fingerprint::of(path)?),
-            atoms: read.atoms,
-            xmp: read.xmp,
-        });
-    }
-    // Taken before the readers run, so a change during the probe reads as
-    // a change rather than being folded into it.
-    let fingerprint = Some(Fingerprint::of(path)?);
+    let snapshot = tagform::Snapshot::read(path, Some(&Readers))
+        .map_err(anyhow::Error::from_boxed)
+        .with_context(|| format!("reading {}", path.display()))?;
     Ok(FileTags {
         path: path.to_path_buf(),
-        fingerprint,
-        atoms: probe_atoms(path)?,
-        xmp: probe_xmp(path)?,
+        fingerprint: Some(snapshot.source),
+        atoms: snapshot.atoms,
+        xmp: snapshot.xmp.context("missing XMP property read")?,
+    })
+}
+
+/// Keep the pre-migration projection available for differential fixtures.
+#[cfg(test)]
+pub(super) fn legacy(path: &Path) -> Result<FileTags> {
+    let (atoms, xmp) = if crate::tags::mkv::is_matroska(path) {
+        let old = crate::tags::mkv::read(path)?;
+        (old.atoms, old.xmp)
+    } else {
+        let mut xmp = probe_xmp(path)?;
+        xmp.remove("SourceFile");
+        xmp.remove("XMP-x:XMPToolkit");
+        (probe_atoms(path)?, xmp)
+    };
+    Ok(FileTags {
+        path: path.into(),
+        fingerprint: None,
+        atoms,
+        xmp,
     })
 }
 
@@ -190,14 +187,19 @@ fn probe_xmp(path: &Path) -> Result<BTreeMap<String, Value>> {
     }
     let v: serde_json::Value =
         serde_json::from_slice(&out.stdout).context("parsing exiftool json")?;
-    let mut map = BTreeMap::new();
-    let Some(obj) = v.get(0).and_then(|o| o.as_object()) else {
-        return Ok(map);
+    parse_xmp(&v)
+}
+
+fn parse_xmp(v: &serde_json::Value) -> Result<Values> {
+    let mut map = Values::new();
+    let Some([entry]) = v.as_array().map(Vec::as_slice) else {
+        bail!("expected one ExifTool result");
     };
+    let obj = entry.as_object().context("invalid ExifTool result")?;
+    if !obj.get("SourceFile").is_some_and(|v| v.is_string()) || obj.contains_key("Error") {
+        bail!("incomplete ExifTool result");
+    }
     for (k, val) in obj {
-        if k == "SourceFile" || k == "XMP-x:XMPToolkit" {
-            continue;
-        }
         // exiftool collapses a single-entry list to a scalar, so a list field
         // has to accept both shapes or a one-actor file reads as no list.
         let value = match val {
@@ -227,6 +229,19 @@ mod rename_tests {
     use crate::model::schema::field_by_id;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+
+    #[test]
+    fn malformed_xmp_output_is_not_an_empty_packet() {
+        use serde_json::json;
+        for bad in [
+            json!([]),
+            json!([null]),
+            json!([{}]),
+            json!([{"SourceFile":"x","Error":"bad"}]),
+        ] {
+            assert!(parse_xmp(&bad).is_err());
+        }
+    }
 
     fn tagged(key: &str, value: &str) -> FileTags {
         let mut atoms = BTreeMap::new();

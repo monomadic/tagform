@@ -985,6 +985,7 @@ fn a_matroska_file_that_cannot_be_edited_is_left_alone() {
     let bytes = std::fs::read(&live).unwrap();
 
     let tags = probe::probe(&live).expect("it is still read");
+    assert!(tags.read_only().is_some_and(|r| r.contains("unknown size")));
     assert_eq!(text(&tags, "category").as_deref(), Some("Footage"));
     let (_, r) = write_it(&live, &staged(&[("genre", "Test")]), true);
     let e = r.expect_err("it cannot be written");
@@ -1239,4 +1240,69 @@ fn a_matroska_file_is_not_converted_to_itself() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("already a Matroska file"), "{e}");
+}
+
+/// Compare both inputs to each field, including custom keys, before comparing
+/// the resolved and disputed values. A matching display can hide a lost atom.
+#[test]
+fn snapshots_match_the_original_readers() {
+    let dir = workspace("snapshot-parity");
+    let mdta = tagged(&dir, "fields.mp4");
+    exiftool(&[
+        "-XMP-dc:Title=Other",
+        "-XMP-dc:Subject=Sea",
+        "-XMP-dc:Subject+=Surf",
+        "-XMP-dc:Creator=Camera",
+        "--",
+        mdta.to_str().unwrap(),
+    ]);
+    let common = [
+        "-metadata",
+        "title=Shared",
+        "-metadata",
+        "artist=Someone",
+        "-metadata",
+        "comment=Custom",
+        "-metadata",
+        "keywords=a,b",
+    ];
+    let apple = generate(&dir, "apple.mp4", &common);
+    let mov = generate(&dir, "camera.mov", &common);
+    let date = generate(
+        &dir,
+        "date.mp4",
+        &["-metadata", "creation_time=2024-02-04T03:18:59Z"],
+    );
+    let mkv = matroska(&dir, "segment.mkv");
+    let mut edit = fastmkv::open(&mkv).unwrap();
+    for (key, value) in [
+        ("TITLE", "Fallback"),
+        ("LOCATION_CITY", "Lisbon"),
+        ("PRESERVED_NAME", "camera.mov"),
+        ("Custom", "One"),
+        ("CUSTOM", "Two"),
+    ] {
+        edit.set(key, value).unwrap();
+    }
+    edit.plan().unwrap().apply().unwrap();
+    for path in [mdta, apple, mov, date, mkv] {
+        let old = probe::legacy(&path).unwrap();
+        let new = probe::probe(&path).unwrap();
+        assert_eq!(old.atoms, new.atoms, "{path:?}");
+        assert_eq!(old.xmp, new.xmp, "{path:?}");
+        for field in crate::model::schema::FIELDS {
+            assert_eq!(
+                old.lookup(field),
+                new.lookup(field),
+                "{path:?} {}",
+                field.id
+            );
+            assert_eq!(
+                old.disputes(field),
+                new.disputes(field),
+                "{path:?} {}",
+                field.id
+            );
+        }
+    }
 }

@@ -68,6 +68,12 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<i32> {
     };
 
     let src = probe(&opts.source).context("reading the source")?;
+    if let Some(reason) = src.read_only() {
+        eprintln!(
+            "tagform: {}: using partial metadata: {reason}",
+            opts.source.display()
+        );
+    }
     let same = |t: &PathBuf| match (t.canonicalize(), opts.source.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
@@ -104,6 +110,11 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<i32> {
                 continue;
             }
         };
+        if let Some(reason) = target.read_only() {
+            eprintln!("tagform: {}: read-only metadata: {reason}", path.display());
+            failed = true;
+            continue;
+        }
         let edits = changes(&target, &rows);
         let plan = plan::build(&target, &edits, opts.faststart);
         let shown = path.display();

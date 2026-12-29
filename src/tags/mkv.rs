@@ -20,25 +20,19 @@
 //!   upper case when it is new, which is what ffmpeg does to an MP4's keys
 //!   when it converts one.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use fastmkv::{Kind, Mkv, Padding};
 
+#[cfg(test)]
 use crate::model::schema::JUNK_KEYS;
+#[cfg(test)]
 use crate::model::value::Value;
 
-/// The fields whose only home in an MP4 is XMP, and the tag each has here.
-/// Read back under the XMP name, so the schema's lookup needs no second
-/// path for them.
-const XMP_NAMES: &[(&str, &str)] = &[
-    ("XMP-iptcExt:LocationCreatedSublocation", "LOCATION_PLACE"),
-    ("XMP-iptcExt:LocationCreatedCity", "LOCATION_CITY"),
-    ("XMP-iptcExt:LocationCreatedProvinceState", "LOCATION_STATE"),
-    ("XMP-iptcExt:LocationCreatedCountryName", "LOCATION_COUNTRY"),
-    ("XMP-xmpMM:PreservedFileName", "PRESERVED_NAME"),
-];
+use frontload::metadata::tagform::MKV_PROPERTIES as XMP_NAMES;
 
 /// By the EBML magic, not the extension, for the same reason the MP4
 /// backend is chosen from file contents (DESIGN §9.2).
@@ -51,11 +45,13 @@ pub fn is_matroska(path: &Path) -> bool {
         && magic == [0x1A, 0x45, 0xDF, 0xA3]
 }
 
+#[cfg(test)]
 pub struct Read {
     pub atoms: BTreeMap<String, Value>,
     pub xmp: BTreeMap<String, Value>,
 }
 
+#[cfg(test)]
 fn project<'a>(title: Option<String>, tags: impl Iterator<Item = (&'a str, &'a str)>) -> Read {
     let mut atoms = BTreeMap::new();
     let mut xmp = BTreeMap::new();
@@ -81,6 +77,7 @@ fn project<'a>(title: Option<String>, tags: impl Iterator<Item = (&'a str, &'a s
 /// that looked empty because its tag was not found would be filled in and
 /// the real value written over. A file the full walk refuses cannot be
 /// written either, so the quick reader is safe for it.
+#[cfg(test)]
 pub fn read(path: &Path) -> Result<Read> {
     match fastmkv::open(path) {
         Ok(mkv) => Ok(project(mkv.title(), mkv.global())),
@@ -88,7 +85,7 @@ pub fn read(path: &Path) -> Result<Read> {
             let m = fastmkv::read(path).map_err(|e| anyhow!("{e}"))?;
             Ok(project(m.title.clone(), m.global()))
         }
-        Err(e) => bail!("{e}"),
+        Err(e) => anyhow::bail!("{e}"),
     }
 }
 

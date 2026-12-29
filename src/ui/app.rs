@@ -530,6 +530,12 @@ pub struct App {
     tx: mpsc::Sender<Msg>,
 }
 
+fn read_only_warning(file: &FileTags) -> Option<String> {
+    let reason = file.read_only()?;
+    let name = file.path.file_name()?.to_string_lossy();
+    Some(format!("Read only · {name} · {reason}"))
+}
+
 impl App {
     pub fn new(files: Vec<FileTags>, custom: BTreeMap<String, Agg>, thumbnails: bool) -> Self {
         let custom_keys: Vec<String> = custom.keys().cloned().collect();
@@ -592,6 +598,10 @@ impl App {
             app.request_thumb(0);
         }
         app.open_editor();
+        if let Some(warning) = app.files.iter().find_map(read_only_warning) {
+            app.status = warning;
+            app.status_error = true;
+        }
         app
     }
 
@@ -885,10 +895,15 @@ impl App {
         // Every staged edit, not just the ones in view: an edit belongs to the
         // file it was made on, and silently skipping the file you are not
         // looking at is how a batch loses half its work.
+        let mut skipped = None;
         let plans: Vec<FilePlan> = self
             .staged
             .iter()
-            .map(|(i, edits)| {
+            .filter_map(|(i, edits)| {
+                if let Some(warning) = read_only_warning(&self.files[*i]) {
+                    skipped.get_or_insert(warning);
+                    return None;
+                }
                 // Two fields asking one key for different values: neither is
                 // written, and the note names both, since the fix is to pick.
                 let collide: BTreeSet<&str> = plan::conflicts(edits)
@@ -920,7 +935,7 @@ impl App {
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
-                plan::build(&self.files[*i], &sound, self.faststart)
+                Some(plan::build(&self.files[*i], &sound, self.faststart))
             })
             .filter(|p| !p.is_empty())
             .collect();
@@ -933,6 +948,7 @@ impl App {
                 refused.into_iter().collect::<Vec<_>>().join(", ")
             )
         });
+        let refused_note = skipped.or(refused_note);
         if plans.is_empty() {
             self.status = refused_note.unwrap_or_else(|| "nothing to write".into());
             return;

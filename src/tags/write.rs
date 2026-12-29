@@ -226,9 +226,14 @@ pub fn execute(
     // Every writer, including the one that edits in place: the plan and the
     // XMP snapshot both date from the probe, and either is wrong for a file
     // something else has written since.
-    if let Some(expected) = plan.fingerprint {
-        let now = probe::Fingerprint::of(&plan.path).map_err(WriteError::Failed)?;
-        if now != expected {
+    if let Some(source) = &plan.fingerprint {
+        if let Some(reason) = source.read_only() {
+            return Err(WriteError::Failed(anyhow!("read-only metadata: {reason}")));
+        }
+        if !source
+            .is_current(&plan.path)
+            .map_err(|e| WriteError::Failed(e.into()))?
+        {
             return Err(WriteError::Changed);
         }
     }
@@ -361,7 +366,6 @@ pub fn to_matroska(
     if !xmp.is_empty() {
         verify_xmp(&seated, xmp).map_err(WriteError::Failed)?;
     }
-    verify_with_ffprobe(&seated, atoms).map_err(WriteError::Failed)?;
 
     step(on, "finishing", 0.97);
     if let Some(t) = mtime(src) {
@@ -411,7 +415,6 @@ fn matroska(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     if !plan.xmp.is_empty() {
         verify_xmp(&tmp, &plan.xmp).map_err(WriteError::Failed)?;
     }
-    verify_with_ffprobe(&tmp, &plan.atoms).map_err(WriteError::Failed)?;
 
     step(on, "replacing the original", 0.97);
     swap(&tmp, path).map_err(WriteError::Failed)?;
@@ -823,9 +826,8 @@ impl Drop for TempGuard {
 // verification
 // ---------------------------------------------------------------------------
 
-/// A Matroska file is read back by the library that wrote it, which proves
-/// the two agree with each other and nothing more. ffprobe shares no code
-/// with either, so it is asked as well.
+/// Keep an independent check of written tags even when the application
+/// can now read them without ffprobe.
 fn verify_with_ffprobe(path: &Path, wanted: &[(String, String)]) -> Result<()> {
     let got = probe::probe_atoms(path).context("reading the result with ffprobe")?;
     for (key, value) in wanted {
@@ -849,6 +851,9 @@ fn verify_with_ffprobe(path: &Path, wanted: &[(String, String)]) -> Result<()> {
 /// table from an assumption into something checked on every single run.
 fn verify_atoms(path: &Path, wanted: &[(String, String)]) -> Result<()> {
     let got = probe::probe(path).context("re-probing after write")?;
+    if let Some(reason) = got.read_only() {
+        bail!("incomplete metadata after write: {reason}");
+    }
     for (key, value) in wanted {
         // ffprobe's names are lower-cased on read; a reverse-DNS key such as
         // `com.apple.quicktime.location.ISO6709` is written in its own case.
@@ -867,7 +872,7 @@ fn verify_atoms(path: &Path, wanted: &[(String, String)]) -> Result<()> {
             bail!("{key} did not round-trip: wrote {value:?}, read back {actual:?}");
         }
     }
-    Ok(())
+    verify_with_ffprobe(path, wanted)
 }
 
 fn verify_xmp(path: &Path, wanted: &[(String, Vec<String>)]) -> Result<()> {

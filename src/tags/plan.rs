@@ -151,7 +151,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
         let route = crate::tags::mkv::route(&file.path, &atoms, &xmp, want_faststart);
         return FilePlan {
             path: file.path.clone(),
-            fingerprint: file.fingerprint,
+            fingerprint: file.fingerprint.clone(),
             writer: Writer::Matroska,
             atoms,
             xmp,
@@ -219,7 +219,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
 
     FilePlan {
         path: file.path.clone(),
-        fingerprint: file.fingerprint,
+        fingerprint: file.fingerprint.clone(),
         writer,
         atoms,
         xmp,

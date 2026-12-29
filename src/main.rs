@@ -141,6 +141,14 @@ fn run() -> Result<()> {
     let files: Vec<FileTags> = paths.iter().map(|p| probe(p)).collect::<Result<_>>()?;
 
     if print_json {
+        for file in &files {
+            if let Some(reason) = file.read_only() {
+                eprintln!(
+                    "tagform: {}: read-only metadata: {reason}",
+                    file.path.display()
+                );
+            }
+        }
         let report = build_report(&files);
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());

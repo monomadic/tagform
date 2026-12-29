@@ -36,10 +36,13 @@ def screenshots(binary, work):
     env = dict(os.environ, HOME=str(work), COLS="106", ROWS="36")
     for name, keys, expected in [
         ("form", [], "XMP title"),
+        ("partial", [], "Read only · damaged.mkv"),
         ("mixed", [], "multiple values (2 files)"),
         ("plan", ["j" * 10, "m", "w"], "sea, surf, sand"),
     ]:
         files = ["ocean.mp4"] if name == "form" else ["ocean.mp4", "segment.mkv"]
+        if name == "partial":
+            files = ["damaged.mkv"]
         run(work, sys.executable, scripts / "shot.py", name + ".json", json.dumps(keys),
             binary, "--no-thumbnail", *files, env=env)
         grid = json.loads((work / (name + ".json")).read_text())
@@ -81,6 +84,9 @@ def check(binary, work, capture):
         raise RuntimeError("An ordinary difference should not produce a read error")
     if "incomplete metadata" not in cli("diff", "damaged.mkv", "damaged.mkv", code=2):
         raise RuntimeError("Partial coverage was mistaken for a complete match")
+    for flags in [("--dry-run",), ()]:
+        if "read-only metadata" not in cli("clone", *flags, "ocean.mp4", "damaged.mkv", code=1):
+            raise RuntimeError("Incomplete target was offered for editing")
     if before != originals():
         raise RuntimeError("Read, dry run, preview or refused conversion changed media")
 

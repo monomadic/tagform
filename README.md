@@ -344,7 +344,10 @@ iTunes `ilst` atoms instead and **silently drops** `actors`, `variant`,
 
 **2. XMP is invisible to ffprobe.** People, tags, channel, location and rating
 written by exiftool live in XMP, and a reader using ffprobe alone concludes
-the file has no metadata at all. `tagform` always runs both readers.
+the file has no metadata at all. [Frontload](https://github.com/monomadic/frontload)
+reads the container tags. Tagform supplies ExifTool for XMP and ffprobe for
+movie header dates and uncommon or ambiguous values. Every movie write still
+gets an independent ffprobe check.
 
 **3. An ffmpeg remux destroys XMP** — totally, silently, with no flag to
 prevent it — **and cannot carry an iPhone clip's timed-metadata tracks**. That
@@ -360,6 +363,11 @@ to override the choice** — every such flag is a flag that lets you destroy XMP
 read and written through [fastmkv](https://github.com/monomadic/fastmkv).
 The form is the same; four things differ underneath. Each was measured
 against ffprobe, mpv, mediainfo and VLC ([DESIGN.md](DESIGN.md) §9.6).
+
+If a full scan fails but the index still points to readable tags, Tagform
+marks the file read only. You can use it as a clone source. A missing field
+on that file may simply be out of reach. Use `tagform diff` to inspect the
+stored records and check the coverage warning.
 
 **One title.** It is written to the file's `Info` element, and any `TITLE`
 tag is removed. With both present, mpv shows the title twice.

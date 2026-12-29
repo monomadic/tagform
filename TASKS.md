@@ -15,9 +15,9 @@ with the comparison results.
   Replace local field mappings and pure value rules. Compare schema, lookup,
   disputes and conflict results using the current readers. Frontload
   `6c93340` matched the [M1 contract](tests/metadata/README.md).
-- [ ] **M3.** Adapt `FileTags` to Frontload snapshots and supply the ExifTool
-  provider. Compare both readers before switching JSON and the form. Preserve
-  custom rows and distinguish unreadable metadata from missing fields.
+- [x] **M3.** Use Frontload `6d5282b` snapshots for `FileTags`. The ExifTool
+  provider, five reader comparisons and [M1 replay](tests/metadata/README.md)
+  cover custom rows, disagreements and read-only recovery of partial MKV tags.
 - [x] **M3.** Expose Frontload's byte comparison as `tagform diff SOURCE COPY`.
   Frontload `87ae9ff` detects the missing file and track tags after a field
   clone and flags the damaged source as incomplete.

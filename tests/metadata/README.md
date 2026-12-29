@@ -25,7 +25,9 @@ uv run --with pyte python tests/metadata/check.py --capture "$run/results"
 
 The check compares the entire 25-field schema, single and mixed JSON reports,
 clone dry runs and conversion refusal. It checks the media bytes after the
-read-only operations. Only a disposable copy receives the clone. Even when
+read-only operations. The damaged MKV must show a read-only warning and
+refuse both a clone and a dry run targeting it. Only a disposable copy
+receives the successful clone. Even when
 a repeat reports a match, the original track duration tag is missing.
 
 The M1 offscreen replay showed the XMP title, four stars, five quality ticks
@@ -34,3 +36,10 @@ Merging Tags previewed `sea, surf, sand` across both files, in place for MP4
 and via the Matroska writer for MKV. Terminal icons depend on installed fonts.
 Keep the JSON fixtures independent of the implementation under test. Review
 and explain any changes before replacing them.
+
+The M3 reader comparison runs with `cargo test snapshots_match_the_original_readers`.
+It checks the original container and XMP maps, every resolved field and every
+dispute on mdta with conflicting XMP, iTunes MP4, MOV user data, a movie
+header timestamp and Matroska with duplicate spellings. Run the full replay
+above to compare the form, mixed selection and preview and inspect the
+additional `partial.png` capture.
