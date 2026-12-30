@@ -261,7 +261,7 @@ originally excluded as muxer bookkeeping, on the theory that every file would
 carry a date nobody set — but a plain ffmpeg mux leaves `mvhd` at zero, so a
 present `creation_time` is one a camera authored, and an Android clip keeps its
 capture time *there and nowhere else*. It is read, never written, and the remux
-restores it into every header after ffmpeg has zeroed it (§9, `atoms::Times`).
+restores it into every header after ffmpeg has zeroed it (§9, `frontload::mp4::MovieTimes`).
 
 ⟨designed⟩ Not built, and unlikely to be until something wants them: Comment,
 Composer, Director, Producer, Studio, Copyright, Grouping, Language, Show,
@@ -1450,8 +1450,11 @@ because this library is 200 MB–6 GB files often on network volumes:
 3. **Verify the tags read back** — re-probe the temp and diff against the plan.
    This is what catches a key ffmpeg silently dropped (§4.2), and it turns the
    mapping table from an assumption into something the tool checks every run.
-4. **Verify faststart** if requested: parse the atom chain, `moov` before
-   `mdat`. `mp4doctor`'s `atom_state()` in Rust, ~40 lines.
+4. **Verify faststart** if requested. Frontload checks the complete
+   top-level chain for a single `moov` before the first `mdat` and no
+   fragments. Before XMP edits, `Transaction::restore_movie_times` copies
+   the source `mvhd` creation and modification times into the staged
+   `mvhd`, `tkhd` and `mdhd` headers. Publication checks every header again.
 5. Restore mtime. ⟨designed⟩ macOS creation date is not restored — it is
    `setattrlist(2)` and nothing has yet missed it.
 6. `rename(2)` over the original. ⟨designed⟩ There is no `FILE.backup.ext`
@@ -1983,7 +1986,6 @@ tagform/
     │   └── value.rs              # Value, Agg (§4.3)
     ├── tags/
     │   ├── probe.rs              # snapshot and movie providers → FileTags (§4.1)
-    │   ├── atoms.rs              # atom-chain parse, faststart (§9.2.1)
     │   ├── plan.rs               # what to write, and which backend (§9.1, §9.2)
     │   └── write.rs              # executing a plan: remux, verify, rename (§9.2.1)
     └── ui/
@@ -2017,7 +2019,7 @@ executables with an isolated `PATH` on every push and pull request.
 - `ui/theme.rs` — WCAG contrast for every colour in every scheme, and the
   custom-label hue check (§7)
 - `ui/app.rs` — aggregation, staging, merge
-- `tags/probe.rs`, `tags/atoms.rs` — parsing, faststart detection
+- `tags/probe.rs`, `tags/test_media.rs` — parsing and Frontload layout previews
 - `config.rs` — the yt-dlp alias parse
 - `thumb.rs` — the cache key, and the `decrease`-not-`increase` assertion (§8)
 

@@ -417,8 +417,10 @@ for the layouts the native writer declines. There is deliberately **no flag
 to override the choice** — every such flag is a flag that lets you destroy XMP.
 
 Frontload locks each original and stages native rewrites and remuxes in a
-private sibling directory. Frontload restores the original XMP packet after
-a remux and edits supported fields on that copy. It keeps unrelated XML
+private sibling directory. After a remux, Frontload restores the movie's
+creation and modification dates in every movie, track and media header.
+It checks them again before replacement. It also restores the original XMP
+packet and edits supported fields on that copy. It keeps unrelated XML
 and translations intact. Custom properties outside the native set still
 use ExifTool. An unsafe or ambiguous packet edit stops the write.
 Publication checks the final values, untouched records, packet contents,

@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::model::value::Value;
-use crate::tags::atoms;
 use crate::tags::plan::{junk_clears, FilePlan, Writer};
 use crate::tags::probe;
 use crate::tags::rename::NAME_MAX;
 use frontload::metadata::tagform::{MatroskaConversion, Transaction};
+use frontload::mp4;
 
 /// What a remux has to reproduce exactly: one entry per stream the file
 /// carries, so the result can be checked against the source rather than hoped
@@ -323,7 +323,7 @@ pub fn to_matroska(
         .unwrap_or(Path::new("."));
     let size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
     // Two copies exist for a moment: what ffmpeg made, and the seated one.
-    check_space(size.saturating_mul(2), atoms::free_bytes(dir))?;
+    check_space(size.saturating_mul(2), free_bytes(dir))?;
 
     let seated = fresh_temp(dest).map_err(WriteError::Failed)?;
     let muxed = seated.with_extension("mux.mkv");
@@ -423,8 +423,18 @@ fn begin(plan: &FilePlan) -> Result<Transaction, WriteError> {
         .metadata()
         .map_err(|e| WriteError::Failed(e.into()))?
         .len();
-    check_space(size, atoms::free_bytes(dir))?;
+    check_space(size, free_bytes(dir))?;
     source(plan)?.begin_edit(path).map_err(shared_error)
+}
+
+/// A sibling remux needs space for a second movie. Report a shortage
+/// before launching the muxer so it is distinct from a container error.
+fn free_bytes(dir: &Path) -> Option<u64> {
+    let out = Command::new("df").arg("-k").arg(dir).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let last = text.lines().last()?;
+    let avail_kb: u64 = last.split_whitespace().nth(3)?.parse().ok()?;
+    Some(avail_kb * 1024)
 }
 
 fn check_space(size: u64, available: Option<u64>) -> Result<(), WriteError> {
@@ -566,7 +576,7 @@ fn native_write(
     verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
     verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
     if plan.faststart {
-        let l = atoms::layout(tmp);
+        let l = mp4::layout(tmp);
         if !l.is_faststart() {
             return Err(WriteError::Failed(anyhow!(
                 "the rewrite did not come out faststart (got {l:?})"
@@ -648,9 +658,7 @@ fn remux(
     // zeroes the capture time in every header. Put the source's back before
     // the result is judged, so the original is only ever replaced by a file
     // that still knows when it was shot.
-    if let Some(t) = atoms::times(path).filter(|t| t.creation != 0) {
-        atoms::restore_times(tmp, t).map_err(WriteError::Failed)?;
-    }
+    tx.restore_movie_times().map_err(shared_error)?;
 
     // The remux has destroyed whatever XMP the source carried; put it back
     // before the swap, so the original is only replaced by a file that is
@@ -666,7 +674,7 @@ fn remux(
     verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
     verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
     if plan.faststart {
-        let l = atoms::layout(tmp);
+        let l = mp4::layout(tmp);
         if !l.is_faststart() {
             return Err(WriteError::Failed(anyhow!(
                 "remux did not come out faststart (got {l:?})"

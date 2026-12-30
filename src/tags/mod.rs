@@ -1,4 +1,3 @@
-pub mod atoms;
 #[cfg(all(test, feature = "integration"))]
 mod fixtures;
 pub mod mkv;

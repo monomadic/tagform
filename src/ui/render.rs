@@ -17,7 +17,6 @@ use unicode_width::UnicodeWidthStr;
 use crate::model::schema::Control;
 use crate::model::tag;
 use crate::model::value::{Agg, Value};
-use crate::tags::atoms::Layout as Container;
 use crate::tags::plan::FilePlan;
 use crate::ui::app::{
     App, FileEdit, ImportSource, Locate, Mode, OpenTarget, QueuePlace, QueueRow, Row, WriteResults,
@@ -25,6 +24,7 @@ use crate::ui::app::{
 use crate::ui::edit::{rating_glyphs, Opt, Validation};
 use crate::ui::keymap::{key_width, KEYMAP};
 use crate::ui::theme as t;
+use frontload::mp4::Layout as Container;
 
 const LABEL_COLS: u16 = 15;
 const GUTTER: u16 = 1;

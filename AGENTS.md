@@ -79,8 +79,7 @@ src/model/
   value.rs          Value, Agg (the Same/Mixed aggregation across files)
 src/tags/
   probe.rs          Frontload snapshot and ffprobe/ExifTool providers → FileTags
-  atoms.rs          atom-chain parse, faststart/Layout detection
-  plan.rs           what to write and which backend writes it.
+  plan.rs           Frontload movie layout, what to write and which backend writes it.
   mkv.rs            EBML detection and Matroska placement messages
   test_media.rs     shared disposable copies and native fixture tests (§14)
   fixtures.rs       integration tests using real external media tools (§14)

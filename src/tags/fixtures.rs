@@ -11,11 +11,11 @@ use frontload::mp4::tags as movie_tags;
 
 use crate::model::schema::field_by_id;
 use crate::model::value::Value;
-use crate::tags::atoms;
 use crate::tags::plan::{self, Writer};
 use crate::tags::probe;
 use crate::tags::test_media::{fixture, matroska, staged, text, workspace, write_it};
 use crate::tags::write;
+use frontload::mp4;
 
 /// An mdta-tagged file with moov at the end.
 fn tagged(dir: &Path, name: &str) -> PathBuf {
@@ -390,7 +390,7 @@ fn extra_tracks_survive_a_write() {
 /// A moov-at-end file is detected as such, and asking for faststart moves it.
 #[test]
 fn a_moov_at_end_file_is_detected_and_moved() {
-    use crate::tags::atoms::{layout, Layout};
+    use frontload::mp4::{layout, Layout};
     let dir = workspace("faststart");
     let f = tagged(&dir, "slow.mp4");
     assert_eq!(
@@ -547,7 +547,7 @@ fn a_cameras_creation_time_is_the_date_and_survives_a_remux() {
         Some(shot.clone()),
         "the Date field reads mvhd"
     );
-    let t = atoms::times(&path).expect("a readable mvhd");
+    let t = mp4::movie_times(&path).expect("a readable mvhd");
     assert_ne!(t.creation, 0);
 
     // A new key each round, so neither write can go in place. The first is
@@ -560,7 +560,11 @@ fn a_cameras_creation_time_is_the_date_and_survives_a_remux() {
         let (w, r) = write_it(&path, &staged(&[(key, value)]), false);
         assert_eq!(r, Ok(()), "{round} write");
         assert_eq!(w, writer, "{round} write took the expected path");
-        assert_eq!(atoms::times(&path), Some(t), "{round} write kept mvhd");
+        assert_eq!(
+            mp4::movie_times(&path).unwrap(),
+            t,
+            "{round} write kept mvhd"
+        );
         let after = probe::probe(&path).unwrap();
         assert_eq!(
             after.lookup(date),
@@ -1511,4 +1515,30 @@ fn a_custom_xmp_writer_only_sees_the_stage() {
     assert!(result.is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     no_stages(&dir);
+}
+
+#[test]
+fn repeated_remuxes_keep_the_camera_date_out_of_the_key_table() {
+    let path = fixture(&workspace("repeat-remux"), "date.mp4", "camera.mp4");
+    let times = mp4::movie_times(&path).unwrap();
+    for (faststart, title) in [(false, "One"), (true, "Two")] {
+        let before = probe::probe(&path).unwrap();
+        let mut plan = plan::build(&before, &staged(&[("title", title)]), faststart);
+        // The second edit would normally use the new native table. Exercise
+        // the compatibility writer twice on this disposable, XMP-free input.
+        assert!(before.xmp.is_empty() && plan.xmp.is_empty());
+        plan.writer = Writer::Ffmpeg;
+        write::execute(&plan, &before.xmp, &mut |_| {}).unwrap();
+        assert_eq!(mp4::layout(&path).is_faststart(), faststart);
+        assert_eq!(mp4::movie_times(&path).unwrap(), times);
+        let stored = frontload::tags::read(&path).unwrap();
+        assert!(!stored
+            .tags
+            .iter()
+            .any(|t| t.key.eq_ignore_ascii_case("creation_time")));
+        assert_eq!(
+            ffprobe_tags(&path)["creation_time"],
+            Value::text("2024-02-04T03:18:59.000000Z")
+        );
+    }
 }

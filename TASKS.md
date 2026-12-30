@@ -5,7 +5,7 @@
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
 The [M10–M15 roadmap](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#roadmap-for-m10-through-m15)
-lists priorities and acceptance checks. M10–M14 are planned. M15 shipped
+lists priorities and acceptance checks. M11–M14 are planned. M15 shipped
 independently with the [tested revision pair](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m15-results).
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
@@ -47,9 +47,10 @@ independently with the [tested revision pair](https://github.com/monomadic/front
   before journaled publication through the original inode. Test hard links,
   xattrs, mtime, interrupted resizes and custom XMP on a private stage.
   `tagform recover FILE` explicitly resolves pending movie edits.
-- [ ] **M10.** Use Frontload for MP4/MOV layout, atom traversal and header
-  timestamp restoration. Compare faststart plans and repeated remuxes
-  before removing the duplicate code in [atoms.rs](src/tags/atoms.rs).
+- [x] **M10.** Frontload `43914a8` handles MP4/MOV layout and restores
+  header times on staged remuxes. Removed the local atom parser. Checked
+  both faststart settings, repeated remuxes and rejection of a changed
+  track date before publication. [Results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m10-results).
 - [ ] **M11.** Delegate write eligibility, cleanup, XMP merging and logical
   verification from [plan.rs](src/tags/plan.rs) and [write.rs](src/tags/write.rs).
   Check that the preview, refusals and verified results agree.

@@ -282,3 +282,61 @@ fn explicit_movie_recovery_leaves_unknown_journals_alone() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(crate::recover(std::iter::empty()).is_err());
 }
+
+#[test]
+fn movie_previews_use_frontload_layout_for_both_faststart_choices() {
+    use frontload::metadata::tagform::Snapshot;
+    use frontload::mp4::Layout;
+
+    let dir = workspace("movie-layout");
+    for (name, layout, enabled) in [
+        ("fields.mp4", Layout::FastStart, Writer::InPlace),
+        ("tagged.mp4", Layout::MoovAtEnd, Writer::Native),
+        ("fragment-mdta.mp4", Layout::Fragmented, Writer::Ffmpeg),
+    ] {
+        let path = fixture(&dir, name, name);
+        let before = std::fs::read(&path).unwrap();
+        let snapshot = Snapshot::read_with_native_xmp(&path, None).unwrap();
+        let file = FileTags {
+            path,
+            fingerprint: Some(snapshot.source),
+            atoms: snapshot.atoms,
+            xmp: snapshot.xmp.unwrap(),
+        };
+        for (faststart, expected) in [(false, Writer::InPlace), (true, enabled)] {
+            let plan = plan::build(&file, &staged(&[("title", "Updated")]), faststart);
+            assert_eq!(plan.layout, layout, "{name}");
+            assert_eq!(plan.writer, expected, "{name}, faststart={faststart}");
+        }
+        assert_eq!(std::fs::read(&file.path).unwrap(), before);
+    }
+}
+
+#[test]
+fn movie_publication_rechecks_track_dates_after_staging() {
+    use frontload::metadata::tagform::Snapshot;
+    use frontload::mp4;
+
+    let path = fixture(&workspace("movie-times"), "tagged.mp4", "copy.mp4");
+    let original = std::fs::read(&path).unwrap();
+    let source = Snapshot::read_with_native_xmp(&path, None).unwrap().source;
+    let tx = source.begin_edit(&path).unwrap();
+    // Simulate a remux that invented a date for just one track.
+    let mut changed = original.clone();
+    let at = changed.windows(4).position(|s| s == b"mdhd").unwrap() + 8;
+    changed[at..at + 4].fill(0x33);
+    assert_ne!(changed, original);
+    std::fs::write(tx.output(), &changed).unwrap();
+    tx.restore_movie_times().unwrap();
+    assert_eq!(std::fs::read(tx.output()).unwrap(), original);
+
+    // A later provider could undo the fix without touching mvhd.
+    std::fs::write(tx.output(), changed).unwrap();
+    assert_eq!(
+        mp4::movie_times(tx.output()).unwrap(),
+        mp4::movie_times(&path).unwrap()
+    );
+    let error = tx.publish(&[], &[], true).unwrap_err();
+    assert!(error.to_string().contains("timestamps"), "{error}");
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}

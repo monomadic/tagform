@@ -1209,7 +1209,7 @@ impl App {
             atoms: Vec::new(),
             xmp: Vec::new(),
             faststart: false,
-            layout: crate::tags::atoms::Layout::FastStart,
+            layout: frontload::mp4::Layout::FastStart,
             why: "test",
             refusal: None,
         };

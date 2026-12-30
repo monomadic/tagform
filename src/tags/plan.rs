@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use crate::model::schema::{field_by_id, JUNK_KEYS};
 use crate::model::value::Value;
-use crate::tags::atoms::Layout;
 use crate::tags::probe::FileTags;
+use frontload::mp4::{self, Layout};
 
 /// Keep the existing in-place eligibility and the shipped compatibility
 /// names in sync. Frontload writes the stored key directly (DESIGN §9.3).
@@ -173,7 +173,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
         };
     }
 
-    let layout = crate::tags::atoms::layout(&file.path);
+    let layout = mp4::layout(&file.path);
     let edit = tagform::MovieEdit {
         existing: &file.atoms,
         atoms: &atoms,
@@ -265,7 +265,7 @@ fn movie_writer(route: tagform::MovieRoute, has_xmp: bool) -> (Writer, &'static 
 /// pair as `X;X`, and the next remux fails to parse that and zeroes `mvhd` --
 /// so the date is lost on the second write instead of the first. Clearing it
 /// zeroes `mvhd` at once; the remux restores it from the source afterwards
-/// (atoms::restore_times). The native writer applies the same clear, where it
+/// (Transaction::restore_movie_times). The native writer applies the same clear, where it
 /// only ever removes a promoted copy, since that writer never touches `mvhd`.
 pub fn junk_clears() -> Vec<(String, String)> {
     JUNK_KEYS

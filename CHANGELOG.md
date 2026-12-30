@@ -33,6 +33,8 @@ in `AGENTS.md`.
 
 ### Fixed
 
+- MP4 and MOV remuxes now restore both movie dates to every track and stop before replacement if any header cannot store them exactly.
+- The write preview detects fragments after the first media box and reports an incomplete movie layout as unknown.
 - `clone --only=actors` updates an existing XMP cast while preserving a separate Artist. Cloning a cast also leaves a target-only Artist intact.
 - Rename after writing a file opened by its bare filename now reports the successful move and follows the new name.
 - MP4 and MOV files with ambiguous metadata tables or conflicting copies of a key open read only, so a write cannot silently pick one copy.
