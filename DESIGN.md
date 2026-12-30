@@ -619,16 +619,13 @@ unrecognised. `yt_dlp_extractor`, `yt_dlp_id`, `yt_dlp_slug`,
 
 ### 4.1 Read
 
-`frontload::metadata::tagform::Snapshot::read` reads native tags and records
-the file revision. For movies, Tagform supplies ffprobe for header dates,
-ambiguous or uncommon values, and ExifTool for XMP. Only a successful read
-can establish that XMP is absent. Ambiguous targets open read only.
-Matroska uses the native walk in §9.6.
-
-Reading with ffprobe alone would report every footage file as having no people,
-no tags, no channel, no location and no rating — and the form would then offer
-to write that emptiness back. exiftool is a hard dependency of the *read* path,
-not an optional enhancement.
+`frontload::metadata::tagform::Snapshot::read_with_native_xmp` reads native
+tags and records the file revision. Frontload decodes file-level Adobe UUID
+and QuickTime `XMP_` packets by XML namespace. Tagform supplies ExifTool
+for unknown properties and ffprobe for header dates and uncommon movie
+values. A failed read stops the probe. Ambiguous targets open read only.
+Even a packet with no visible properties must survive a remux. Matroska
+uses the native walk in §9.6.
 
 Precedence per field is XMP → atoms, matching `rename-footage`'s
 `first_present()`. A value seen in neither is `Unset`; a value seen in both that
@@ -1403,7 +1400,7 @@ route.
 | --- | --- |
 | All atom edits can update existing keys in place and the index can stay put | `Exiftool` (§9.3) |
 | The native survey supports the layout | `Native` (§9.5) |
-| A remux is needed and there is existing or requested XMP | `TwoPass`, with ExifTool restoring the final properties |
+| A remux is needed and there is existing or requested XMP | `TwoPass`, with Frontload restoring the packet from the locked original |
 | A remux is needed and no XMP is involved | `Ffmpeg` |
 
 ExifTool cannot reliably add an `mdta` key (docs/CONTAINER.md §3.2) and
@@ -1672,8 +1669,11 @@ any other.
 
 **On the crate.** Frontload’s `mp4tags` owns the `mdta` survey and
 `keys`/`ilst` builders. It uses `mp4box` for box editing and offset fixup.
-Tagform calls the profile transaction for rewrites. The verification covers
-the result after any additional ExifTool step.
+Tagform calls the profile transaction for rewrites. Frontload edits supported
+XMP properties by replacing just their original XML ranges. A remux starts
+from the original packet even when the visible property list was empty.
+Custom edits outside the native vocabulary use ExifTool on the stage.
+Verification covers the final file after that step.
 
 **A file can carry two mdta boxes, and they collide.** The plan missed this;
 the round-trip verify caught it on the first real file. Anything the exiftool
@@ -1688,7 +1688,7 @@ out repaired rather than inheriting the collision.
 `Writer::Ffmpeg` or `Writer::TwoPass` when the native survey declines.
 Use the latter whenever the file carries XMP or the edit creates it.
 An offset overflow during a rewrite stops the job. See the
-[migration results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m7-results)
+[migration results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m8-results)
 for the remaining routes and their tests.
 
 ### 9.6 Matroska

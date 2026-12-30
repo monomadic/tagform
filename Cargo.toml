@@ -14,8 +14,8 @@ path = "src/main.rs"
 integration = []
 
 [dependencies]
-# Shared fields, snapshots, edits, byte comparison and transfer rules (M2–M6).
-frontload = { git = "https://github.com/monomadic/frontload", rev = "6f67148abed788ba932485002d466fc184622106" }
+# Shared fields, snapshots, native XMP, edits, byte comparison and transfer rules.
+frontload = { git = "https://github.com/monomadic/frontload", rev = "05789bcb2266a1a4474d0a69dc7f2b93507c1abc" }
 ratatui       = "0.30"
 crossterm     = "0.29"
 ratatui-image = "11"

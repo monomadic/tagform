@@ -19,6 +19,7 @@ in `AGENTS.md`.
 
 ### Changed
 
+- MP4 and MOV reads and staged writes now handle common XMP fields natively. Remuxes restore the original packet and preserve unrelated XML when editing supported fields.
 - `convert` checks the segment title, chapters and source revision before publishing, and lists custom keys that conflict with reserved Matroska fields under `--lossy`.
 - Staged writes now verify packets and untouched metadata before replacement and refuse to overwrite a file that changed during the write.
 - Partially readable Matroska files now show a read-only warning. You can copy recovered fields from them, but writes and clone dry runs targeting them are refused.

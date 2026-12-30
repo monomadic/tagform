@@ -1343,3 +1343,115 @@ fn a_real_file_keeps_its_tracks_and_gains_a_key() {
         Some(&Value::text("fixture"))
     );
 }
+
+#[test]
+fn exiftool_agrees_with_native_xmp_on_both_movie_formats() {
+    let dir = workspace("xmp-independent");
+    let edits = vec![
+        ("XMP-dc:Title".into(), vec!["A & B <海>".into()]),
+        (
+            "XMP-dc:Subject".into(),
+            vec!["one, two".into(), "three".into()],
+        ),
+        (
+            "XMP-xmp:CreateDate".into(),
+            vec!["2026:01:02 13:14:15+08:00".into()],
+        ),
+        (
+            "XMP-iptcExt:LocationCreatedCity".into(),
+            vec!["Lisbon".into()],
+        ),
+        (
+            "XMP-iptcExt:LocationCreatedCountryName".into(),
+            vec!["Portugal".into()],
+        ),
+        ("XMP-xmpDM:Album".into(), vec!["Ocean".into()]),
+    ];
+    for name in [
+        "bare.mp4",
+        "common.mov",
+        "convert.mp4",
+        "conflict.mov",
+        "fields.mp4",
+    ] {
+        let path = fixture(&dir, name, name);
+        let check = || {
+            let mut external = probe::probe_xmp(&path).unwrap();
+            external.remove("SourceFile");
+            external.remove("XMP-x:XMPToolkit");
+            let tags = probe::probe(&path).unwrap();
+            assert_eq!(external, tags.xmp, "{name}");
+            tags
+        };
+        let source = check().fingerprint.unwrap();
+        let tx = source.begin_edit(&path).unwrap();
+        std::fs::copy(&path, tx.output()).unwrap();
+        tx.movie_xmp(&edits).unwrap();
+        tx.publish(&[], &edits, false).unwrap();
+        let got = check();
+        assert_eq!(got.xmp["XMP-dc:Title"], Value::text("A & B <海>"));
+    }
+}
+
+#[test]
+fn custom_xmp_edits_keep_the_compatibility_writer() {
+    let path = fixture(&workspace("custom-xmp"), "fields.mp4", "fields.mp4");
+    let (writer, result) = write_it(
+        &path,
+        &staged(&[("origin", "sea"), ("xmp:XMP-xmp:CreatorTool", "Camera")]),
+        false,
+    );
+    assert_eq!(writer, Writer::Native);
+    result.unwrap();
+    let tags = probe::probe(&path).unwrap();
+    assert_eq!(tags.xmp["XMP-xmp:CreatorTool"], Value::text("Camera"));
+    assert_eq!(tags.xmp["XMP-dc:Creator"], Value::text("Camera"));
+}
+
+#[test]
+fn remux_restores_the_original_packet_byte_for_byte() {
+    let path = fixture(&workspace("remux-xmp"), "plain.mp4", "plain.mp4");
+    let source = probe::probe(&path).unwrap().fingerprint.unwrap();
+    let edits = vec![("XMP-dc:Title".into(), vec!["Keep".into()])];
+    let tx = source.begin_edit(&path).unwrap();
+    std::fs::copy(&path, tx.output()).unwrap();
+    tx.movie_xmp(&edits).unwrap();
+    tx.publish(&[], &edits, false).unwrap();
+    let packet = || {
+        frontload::tags::read(&path)
+            .unwrap()
+            .tags
+            .into_iter()
+            .find(|tag| tag.system == frontload::tags::System::Xmp)
+            .unwrap()
+            .raw
+    };
+    let before = packet();
+    let (writer, result) = write_it(&path, &staged(&[("genre", "Drama")]), false);
+    assert_eq!(writer, Writer::TwoPass);
+    result.unwrap();
+    assert_eq!(packet(), before);
+}
+
+#[test]
+fn restoring_xmp_does_not_authorize_losing_a_quicktime_title() {
+    let path = fixture(
+        &workspace("remux-mov-title"),
+        "conflict.mov",
+        "conflict.mov",
+    );
+    let before = std::fs::read(&path).unwrap();
+    let (writer, result) = write_it(&path, &staged(&[("genre", "Drama")]), false);
+    assert_eq!(writer, Writer::TwoPass);
+    match result {
+        Err(error) => {
+            assert!(error.contains("%A9nam"), "{error}");
+            assert_eq!(std::fs::read(path).unwrap(), before);
+        }
+        Ok(()) => {
+            let tags = probe::probe(&path).unwrap();
+            assert_eq!(tags.atoms["title"], Value::text("Original"));
+            assert_eq!(tags.xmp["XMP-dc:Title"], Value::text("Other"));
+        }
+    }
+}

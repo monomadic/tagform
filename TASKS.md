@@ -4,7 +4,7 @@
 
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
-The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m7-results)
+The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m8-results)
 record the tested revision pair and remaining compatibility paths.
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
@@ -39,6 +39,12 @@ record the tested revision pair and remaining compatibility paths.
   sibling checkouts. CI uses Frontload `6f67148` through Cargo. The
   [replay](tests/metadata/README.md) matched all ten offscreen captures.
   [Install instructions](README.md#install) cover the runtime assets.
+- [x] **M8.** Use Frontload `05789bc` to read supported movie XMP and edit
+  packets on private stages. Check native reads without tools, compare with
+  ExifTool, and verify byte preservation after a remux.
+- [ ] **M9.** Replace the in-place ExifTool route once native edits preserve
+  the inode, extended attributes and unedited metadata on the same fixtures.
+  Keep custom property compatibility explicit.
 
 ## Write-path safety audit
 

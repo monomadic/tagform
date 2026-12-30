@@ -1,7 +1,7 @@
 //! Read the shared Frontload snapshot for the form (DESIGN §4.1).
 //!
-//! MP4 and MOV require a successful ExifTool property read. An unreadable
-//! packet must never look like an empty one to a writer choosing a remux.
+//! Frontload reads common movie XMP. ExifTool covers unknown properties.
+//! A failed read must never look like an empty packet when planning a remux.
 //! Matroska uses the full tag walk and needs no external reader.
 
 use anyhow::{bail, Context, Result};
@@ -82,7 +82,7 @@ pub fn probe(path: &Path) -> Result<FileTags> {
     if !path.is_file() {
         bail!("not a file: {}", path.display());
     }
-    let snapshot = tagform::Snapshot::read(path, Some(&Readers))
+    let snapshot = tagform::Snapshot::read_with_native_xmp(path, Some(&Readers))
         .map_err(anyhow::Error::from_boxed)
         .with_context(|| format!("reading {}", path.display()))?;
     Ok(FileTags {
@@ -137,7 +137,7 @@ pub(crate) fn probe_atoms(path: &Path) -> Result<BTreeMap<String, Value>> {
     Ok(map)
 }
 
-fn probe_xmp(path: &Path) -> Result<BTreeMap<String, Value>> {
+pub(super) fn probe_xmp(path: &Path) -> Result<BTreeMap<String, Value>> {
     let out = Command::new("exiftool")
         .args(["-j", "-G1", "-n", "-XMP:all"])
         .arg("--")

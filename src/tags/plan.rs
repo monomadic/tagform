@@ -74,7 +74,7 @@ pub enum Writer {
     Native,
     /// Full remux. Adds keys correctly; destroys XMP.
     Ffmpeg,
-    /// Remux, then put the XMP back from the snapshot taken at read time.
+    /// Remux, then restore the packet from the locked original.
     TwoPass,
     /// A Matroska file, which none of the others can touch (DESIGN §9.6).
     /// Edits the tags where they are, or copies the file to make room.
@@ -178,7 +178,11 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
     let edit = tagform::MovieEdit {
         existing: &file.atoms,
         atoms: &atoms,
-        has_xmp: !file.xmp.is_empty(),
+        has_xmp: !file.xmp.is_empty()
+            || file
+                .fingerprint
+                .as_ref()
+                .is_some_and(|s| s.has_xmp_packet()),
         edits_xmp: !xmp.is_empty(),
         move_index: want_faststart && !layout.is_faststart(),
         can_update: |key| exiftool_name(key).is_some(),
@@ -226,9 +230,7 @@ fn movie_writer(route: tagform::MovieRoute, has_xmp: bool) -> (Writer, &'static 
         } => (
             Writer::TwoPass,
             match reason {
-                _ if !has_xmp => {
-                    "remux for the keys, then exiftool for the XMP a remux cannot write"
-                }
+                _ if !has_xmp => "remux for the keys, then add the XMP packet",
                 RewriteReason::NewKey => {
                     "adds a key, and a bare remux would destroy this file's XMP"
                 }

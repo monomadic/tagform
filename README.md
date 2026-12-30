@@ -369,9 +369,10 @@ iTunes `ilst` atoms instead and **silently drops** `actors`, `variant`,
 **2. XMP is invisible to ffprobe.** People, tags, channel, location and rating
 written by exiftool live in XMP, and a reader using ffprobe alone concludes
 the file has no metadata at all. [Frontload](https://github.com/monomadic/frontload)
-reads the container tags. Tagform supplies ExifTool for XMP and ffprobe for
-movie header dates and uncommon or ambiguous values. Every movie write still
-gets an independent ffprobe check.
+reads the container tags and common XMP fields directly. Tagform uses
+ExifTool for unfamiliar XMP properties and ffprobe for movie header dates
+and uncommon or ambiguous values. Every movie write still gets an
+independent ffprobe check.
 
 If duplicate boxes or conflicting keys make the write destination ambiguous,
 the movie opens read only. A pending Frontload journal needs recovery before
@@ -387,7 +388,10 @@ for the layouts the native writer declines. There is deliberately **no flag
 to override the choice** — every such flag is a flag that lets you destroy XMP.
 
 Frontload locks each original and stages native rewrites and remuxes in a
-private sibling directory. Tagform runs any XMP step on that same copy.
+private sibling directory. Frontload restores the original XMP packet after
+a remux and edits supported fields on that copy. It keeps unrelated XML
+and translations intact. Custom properties outside the native set still
+use ExifTool. An unsafe or ambiguous packet edit stops the write.
 Publication checks the final values, untouched records, packet contents,
 timing and source identity, then preserves the original mode and modification
 time. A failed check stops that job without switching writers. The single

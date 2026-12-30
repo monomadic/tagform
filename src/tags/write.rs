@@ -209,9 +209,8 @@ fn step(on: &mut dyn FnMut(Step), label: &'static str, frac: f64) {
 
 /// Execute a plan against one file, reporting each stage to `on` as it starts.
 ///
-/// `xmp_snapshot` is everything the file's XMP held when it was read. It is
-/// what the two-pass writer puts back after a remux has destroyed it, so it
-/// must come from the read, not from a re-probe of the remuxed file.
+/// The opening XMP values are an independent check on the staged packet.
+/// Frontload restores the raw packet from the locked original after a remux.
 pub fn execute(
     plan: &FilePlan,
     xmp_snapshot: &BTreeMap<String, Value>,
@@ -517,7 +516,25 @@ fn xmp_args(xmp: &[(String, Vec<String>)]) -> Vec<String> {
 // native container rewrite
 // ---------------------------------------------------------------------------
 
-/// Only edited properties go to ExifTool. Verify the rest against the
+/// The compatibility command is only needed when the edit itself
+/// includes a custom property outside Frontload's vocabulary.
+fn stage_xmp(tx: &Transaction, changes: &[(String, Vec<String>)]) -> Result<(), WriteError> {
+    tx.movie_xmp_with(changes, |path| {
+        let mut args = vec![
+            "-config".into(),
+            config_path().to_string_lossy().into_owned(),
+            "-q".into(),
+            "-overwrite_original_in_place".into(),
+        ];
+        args.extend(xmp_args(changes));
+        args.push("--".into());
+        args.push(path.to_string_lossy().into_owned());
+        run("exiftool", &args).map_err(Into::into)
+    })
+    .map_err(shared_error)
+}
+
+/// Frontload edits only requested properties. Verify the rest against the
 /// opening snapshot after the last provider has finished (DESIGN §9.5).
 fn native_write(
     plan: &FilePlan,
@@ -541,16 +558,7 @@ fn native_write(
 
     if !plan.xmp.is_empty() {
         step(on, "writing XMP", 0.90);
-        let mut a: Vec<String> = vec![
-            "-config".into(),
-            config_path().to_string_lossy().into_owned(),
-            "-q".into(),
-            "-overwrite_original_in_place".into(),
-        ];
-        a.extend(xmp_args(&plan.xmp));
-        a.push("--".into());
-        a.push(tmp.to_string_lossy().into_owned());
-        run("exiftool", &a).map_err(WriteError::Failed)?;
+        stage_xmp(&tx, &plan.xmp)?;
         verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
     }
 
@@ -650,20 +658,8 @@ fn remux(
     // strictly no poorer than it was.
     if let Some(snapshot) = restore {
         step(on, "restoring XMP", 0.90);
-        let merged = merge_xmp(snapshot, &plan.xmp);
-        if !merged.is_empty() {
-            let mut a: Vec<String> = vec![
-                "-config".into(),
-                config_path().to_string_lossy().into_owned(),
-                "-q".into(),
-                "-overwrite_original_in_place".into(),
-            ];
-            a.extend(xmp_args(&merged));
-            a.push("--".into());
-            a.push(tmp.to_string_lossy().into_owned());
-            run("exiftool", &a).map_err(WriteError::Failed)?;
-            verify_xmp(tmp, &merged).map_err(WriteError::Failed)?;
-        }
+        stage_xmp(&tx, &plan.xmp)?;
+        verify_xmp(tmp, &merge_xmp(snapshot, &plan.xmp)).map_err(WriteError::Failed)?;
     }
 
     step(on, "verifying", 0.94);

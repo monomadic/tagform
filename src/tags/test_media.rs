@@ -161,3 +161,58 @@ fn a_movie_without_a_property_reader_is_read_only() {
     assert!(snapshot.source.read_only().is_some());
     assert!(snapshot.source.begin_edit(&movie).is_err());
 }
+
+#[test]
+fn movie_xmp_reads_need_no_external_program() {
+    use frontload::metadata::tagform::Snapshot;
+    let dir = workspace("native-fields");
+    let file = fixture(&dir, "fields.mp4", "fields.mp4");
+    let tags = probe::probe(&file).unwrap();
+    assert_eq!(tags.xmp["XMP-dc:Title"], Value::text("Other"));
+    assert_eq!(tags.xmp["XMP-dc:Creator"], Value::text("Camera"));
+    assert_eq!(
+        tags.xmp["XMP-dc:Subject"],
+        Value::List(vec!["Sea".into(), "Surf".into()])
+    );
+    let mov = fixture(&dir, "conflict.mov", "conflict.mov");
+    let s = Snapshot::read_with_native_xmp(&mov, None).unwrap();
+    assert_eq!(s.xmp.unwrap()["XMP-dc:Title"], Value::text("Other"));
+    let empty = fixture(&dir, "bare.mp4", "empty.mp4");
+    assert!(probe::probe(&empty).unwrap().xmp.is_empty());
+}
+
+#[test]
+fn staged_movie_xmp_is_verified_before_publication() {
+    let dir = workspace("native-packet");
+    let file = fixture(&dir, "fields.mp4", "fields.mp4");
+    let edits = vec![
+        ("XMP-dc:Title".into(), vec!["Sea & <sky>".into()]),
+        ("XMP-dc:Subject".into(), vec![]),
+        (
+            "XMP-iptcExt:LocationCreatedCity".into(),
+            vec!["Lisbon".into()],
+        ),
+    ];
+    let original = std::fs::read(&file).unwrap();
+    let source = probe::probe(&file).unwrap().fingerprint.unwrap();
+    for tamper in [true, false] {
+        let tx = source.begin_edit(&file).unwrap();
+        std::fs::copy(&file, tx.output()).unwrap();
+        tx.movie_xmp(&edits).unwrap();
+        if tamper {
+            std::fs::write(tx.output(), &original).unwrap();
+            assert!(tx.publish(&[], &edits, false).is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), original);
+        } else {
+            tx.publish(&[], &edits, false).unwrap();
+        }
+    }
+    let got = probe::probe(&file).unwrap().xmp;
+    assert_eq!(got["XMP-dc:Title"], Value::text("Sea & <sky>"));
+    assert_eq!(
+        got["XMP-iptcExt:LocationCreatedCity"],
+        Value::text("Lisbon")
+    );
+    assert_eq!(got["XMP-dc:Creator"], Value::text("Camera"));
+    assert!(!got.contains_key("XMP-dc:Subject"));
+}
