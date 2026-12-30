@@ -4,7 +4,7 @@
 
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
-The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m9-results)
+The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m15-results)
 record the tested revision pair and remaining compatibility paths.
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
@@ -46,6 +46,10 @@ record the tested revision pair and remaining compatibility paths.
   before journaled publication through the original inode. Test hard links,
   xattrs, mtime, interrupted resizes and custom XMP on a private stage.
   `tagform recover FILE` explicitly resolves pending movie edits.
+- [x] **M15.** Route `tagform restore` through Frontload `e5b0610` for MP4,
+  MOV and Matroska. [Tool-free CLI tests](tests/movie_restore.rs) cover
+  selected tables, QuickTime text, whole XMP packets, repeat restores,
+  remaining differences and refusals that leave the copy untouched.
 
 ## Write-path safety audit
 

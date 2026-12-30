@@ -1,4 +1,4 @@
-//! Metadata comparison and Matroska restoration for the CLI (DESIGN §10). Frontload
+//! Metadata comparison and raw restoration for the CLI (DESIGN §10). Frontload
 //! determines differences from the stored bytes. Only the presentation
 //! below asks for decoded names and values.
 
@@ -17,13 +17,18 @@ COPY. Slots and byte positions start at zero. Neither file is modified.
 Exit: 0 complete match, 1 differences, 2 incomplete read or error.";
 
 const RESTORE: &str = "\
-Usage: tagform restore [--group PATH]... [--] SOURCE.mkv COPY.mkv
+Usage: tagform restore [--group PATH]... [--] SOURCE COPY
 
-Replace selected Matroska Tag groups in COPY with their original bytes.
-Use a parent path from diff, e.g. 'Segment/Tags[0]/Tag[0]', or
-'Segment/Info[0]/Title[0]'. Omit --group to restore all source groups.
-The copy must already exist. Unrelated records and packets are checked
-before replacement. Unsupported groups abort the entire write.
+Restore original bytes on an existing copy of the same format. Use paths
+from diff. Omit --group to restore all differing source groups.
+
+For MP4/MOV select a whole table like '/moov[0]/udta[0]/meta[0]' or
+'/moov[0]/meta[0]', a QuickTime text box, or a whole XMP packet such as
+'/uuid[0]' or '/moov[0]/udta[0]/XMP_[0]'. Keep any track prefix shown by diff.
+For Matroska select 'Segment/Tags[0]/Tag[0]' or 'Segment/Info[0]/Title[0]'.
+
+Unrelated records and media packets are checked before replacement.
+Unsupported groups abort the entire write.
 
 Exit codes describe the remaining diff, even after a successful write.
 0 complete match, 1 differences, 2 incomplete read or error.";
@@ -50,7 +55,7 @@ pub fn restore(args: impl IntoIterator<Item = String>) -> Result<i32> {
     if !escaped && files.iter().any(|s| s.starts_with('-')) {
         bail!("{RESTORE}");
     }
-    let result = frontload::metadata::restore_matroska(Path::new(src), Path::new(dst), &groups)
+    let result = frontload::metadata::restore(Path::new(src), Path::new(dst), &groups)
         .map_err(anyhow::Error::from_boxed)?;
     if result.changed {
         println!("Restored metadata in {dst:?}.");

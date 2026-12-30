@@ -1772,9 +1772,18 @@ tagform [OPTIONS] FILE...
   --theme=NAME     colour scheme; `t` cycles them at runtime
   -h, --help       show this message
 
+tagform diff [--] SOURCE COPY
+tagform restore [--group PATH]... [--] SOURCE COPY
+tagform recover FILE
 tagform clone [--only=FIELDS] [--dry-run] [--no-faststart] SOURCE TARGET...
 tagform convert [--lossy] [--dry-run] FILE...
 ```
+
+`diff` compares raw metadata records. `restore` sends selected paths to
+Frontload and shows the remaining diff. An MP4 or MOV table moves with
+its handler and indexes. File XMP and QuickTime text each have their own
+paths. Matroska groups retain their targets and nested tags. `recover`
+resolves interrupted journaled movie edits.
 
 `convert` makes a Matroska copy of an MP4 or MOV (§9.7).
 

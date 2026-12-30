@@ -287,7 +287,7 @@ const USAGE_HEAD: &str = "\
 Usage: tagform [OPTIONS] FILE...
        tagform diff SOURCE COPY                         (diff --help for more)
        tagform recover FILE                             (interrupted movie edit)
-       tagform restore SOURCE.mkv COPY.mkv              (restore --help for more)
+       tagform restore SOURCE COPY                      (restore --help for more)
        tagform clone [--only=FIELDS] SOURCE TARGET...   (clone --help for more)
        tagform convert [--lossy] FILE...                (convert --help for more)
 

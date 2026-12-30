@@ -62,7 +62,7 @@ Use the map below instead of searching the tree.
 
 ```
 src/main.rs         CLI, --print-json / --print-schema, exit codes
-src/diff.rs         raw metadata comparison and Matroska group restoration
+src/diff.rs         raw metadata comparison and MP4/MOV and Matroska restoration
 src/clone.rs        `tagform clone SRC DST...`: headless, stages the source's
                     values on each target and runs the ordinary plan/write
 src/convert.rs      `tagform convert FILE...`: headless, an MP4 or MOV as a

@@ -79,7 +79,7 @@ tagform --print-json clip.mp4    # what tagform sees, as JSON
 tagform --print-schema           # every field and the keys it reads/writes
 tagform diff orig.mp4 copy.mp4   # compare stored metadata bytes
 tagform recover clip.mp4          # resolve an interrupted in-place edit
-tagform restore orig.mkv copy.mkv # restore original Matroska tag groups
+tagform restore orig.mp4 copy.mp4 # restore original metadata groups
 tagform clone orig.mp4 copy.mp4  # copy one file's tags onto others, headless
 tagform clone --only="title, tags" orig.mp4 *.interp.mp4
 tagform convert clip.mp4         # a Matroska copy beside it, tags and all
@@ -96,7 +96,32 @@ Exit 0 means a complete match, 1 means differences, and 2 means incomplete
 coverage or an error. On a damaged MKV, the index may still point to readable
 tags. The command shows those differences and exits 2 if the full scan failed.
 
-Use `restore` on an **existing Matroska copy**. For example, if the diff
+Use `restore` on an **existing copy of the same format**. Repeat `--group`
+to select several groups, or omit it to request every differing source group.
+Tagform verifies the staged copy's media packets and unrelated metadata before
+replacing the copy. A refusal leaves the copy untouched.
+
+**MP4 and MOV.** If the diff shows a change under
+`/moov[0]/udta[0]/meta[0]/ilst[0]`, select the parent `meta` box. The handler,
+key table and values travel together. Keep any track prefix from the diff.
+
+```sh
+tagform diff original.mp4 repaired.mp4
+tagform restore --group '/moov[0]/udta[0]/meta[0]' original.mp4 repaired.mp4
+tagform restore --group '/uuid[0]' original.mp4 repaired.mp4
+```
+
+The last example assumes the diff identifies `/uuid[0]` as XMP. Restore
+replaces the **entire packet**, including custom properties. MOV often
+stores XMP at `/moov[0]/udta[0]/XMP_[0]`. QuickTime text boxes such as
+`/moov[0]/udta[0]/%A9nam[0]` can also be selected individually.
+
+Tagform refuses incomplete movie scans, fragmented destinations, ambiguous
+groups, incompatible tracks and tables that would lose destination keys.
+Other UUIDs and unsupported boxes stay visible in the diff. Select supported
+groups explicitly if restoring all would include one of those boxes.
+
+**Matroska.** If the diff
 lists `Segment/Tags[0]/Tag[0]/SimpleTag:ENCODER[0]`, select its parent group.
 
 ```sh
@@ -104,9 +129,8 @@ tagform diff damaged.mkv repaired.mkv
 tagform restore --group 'Segment/Tags[0]/Tag[0]' damaged.mkv repaired.mkv
 ```
 
-Repeat `--group` to include more groups. The segment title uses
-`Segment/Info[0]/Title[0]`. Omitting the option requests all differing
-source groups. A group replaces the same slot in the copy or appends at
+The segment title uses `Segment/Info[0]/Title[0]`.
+A group replaces the same slot in the copy or appends at
 the next slot. Targets and nested tags travel together. A destination-only
 record inside a selected group, a missing track UID, an unverifiable
 duration or an unsupported target stops the entire write. Chapter,

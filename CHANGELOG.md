@@ -8,6 +8,7 @@ in `AGENTS.md`.
 
 ### Added
 
+- `tagform restore` can now replace whole metadata tables, XMP packets and QuickTime text boxes in MP4 and MOV copies with their original bytes.
 - `tagform recover FILE` finishes or rolls back an interrupted journaled MP4 or MOV edit.
 - `tagform restore SOURCE.mkv COPY.mkv` restores exact Matroska tag groups and reports the remaining byte differences. Use `--group` to limit the write.
 - `tagform diff SOURCE COPY` compares stored metadata byte for byte, shows decoded values where available and flags incomplete reads.
