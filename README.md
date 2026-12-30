@@ -46,7 +46,9 @@ wrong:
 ## Install
 
 You need `ffmpeg`, `ffprobe` and `exiftool` on your `PATH`, and a Rust
-toolchain.
+toolchain. The [M10–M15 roadmap](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#roadmap-for-m10-through-m15)
+tracks which metadata operations still need external tools and which
+already run natively.
 
 Cargo fetches the pinned [Frontload](https://github.com/monomadic/frontload)
 revision, including its MP4 and Matroska writers. A single checkout suffices.

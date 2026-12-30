@@ -4,8 +4,9 @@
 
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
-The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m15-results)
-record the tested revision pair and remaining compatibility paths.
+The [M10–M15 roadmap](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#roadmap-for-m10-through-m15)
+lists priorities and acceptance checks. M10–M14 are planned. M15 shipped
+independently with the [tested revision pair](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m15-results).
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
   runs, conversion refusals and offscreen form and plan screenshots. Include
@@ -46,6 +47,21 @@ record the tested revision pair and remaining compatibility paths.
   before journaled publication through the original inode. Test hard links,
   xattrs, mtime, interrupted resizes and custom XMP on a private stage.
   `tagform recover FILE` explicitly resolves pending movie edits.
+- [ ] **M10.** Use Frontload for MP4/MOV layout, atom traversal and header
+  timestamp restoration. Compare faststart plans and repeated remuxes
+  before removing the duplicate code in [atoms.rs](src/tags/atoms.rs).
+- [ ] **M11.** Delegate write eligibility, cleanup, XMP merging and logical
+  verification from [plan.rs](src/tags/plan.rs) and [write.rs](src/tags/write.rs).
+  Check that the preview, refusals and verified results agree.
+- [ ] **M12.** Replace ffprobe calls in [probe.rs](src/tags/probe.rs) and
+  [write.rs](src/tags/write.rs) with native metadata, stream, duration and
+  timecode reads. Compare reports and verification with ffprobe absent.
+- [ ] **M13.** Switch supported remuxes and [Matroska conversions](src/convert.rs)
+  to Frontload. Preserve dry runs, loss reporting, explicit `--lossy`
+  consent and destination protection. Document any remaining FFmpeg routes.
+- [ ] **M14.** Use Frontload for custom XMP reads and writes. Verify custom
+  properties survive mixed edits and remuxes without ExifTool, then retire
+  the runtime dependency and configuration asset. Keep integration checks.
 - [x] **M15.** Route `tagform restore` through Frontload `e5b0610` for MP4,
   MOV and Matroska. [Tool-free CLI tests](tests/movie_restore.rs) cover
   selected tables, QuickTime text, whole XMP packets, repeat restores,
