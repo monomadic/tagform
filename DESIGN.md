@@ -1393,12 +1393,12 @@ form. A changed source, pending journal, read-only snapshot or failed
 survey stops the edit. Matroska always uses its own writer (§9.6).
 
 For MP4 and MOV, `tags/plan.rs` supplies the current layout and the keys
-Tagform can update with ExifTool. Frontload selects the first applicable
+eligible for in-place updates. Frontload selects the first applicable
 route.
 
 | Condition | Writer |
 | --- | --- |
-| All atom edits can update existing keys in place and the index can stay put | `Exiftool` (§9.3) |
+| All atom edits can update existing keys in place and the index can stay put | `InPlace` (§9.3) |
 | The native survey supports the layout | `Native` (§9.5) |
 | A remux is needed and there is existing or requested XMP | `TwoPass`, with Frontload restoring the packet from the locked original |
 | A remux is needed and no XMP is involved | `Ffmpeg` |
@@ -1461,77 +1461,41 @@ Any failure leaves the original untouched and the temp removed. The run
 continues to the next file and the failure is reported in the summary — a bad
 file in a batch of 40 must not abort the other 39.
 
-### 9.3 The exiftool in-place path
+### 9.3 Journaled movie updates
 
-**Built.** It exists for correctness, not speed: it is the only writer that
-preserves XMP (§2.2), the inode and xattrs. It was originally scoped as a late
-optimisation via `mp4ameta`, and milestone 0 killed both halves of that —
-`mp4ameta` covers only ilst and this library is `mdta`, and in-place is
-*slower* locally anyway (475 MB fixture: remux 0.25 s, exiftool 0.54 s, the
-difference being ~0.2 s of Perl startup). Whether it wins over SMB is
-unmeasured (§17.3); nothing depends on the answer.
+Frontload holds the original file lock from the revision check through
+publication. It clones the movie into a private sibling directory, using a
+copy when cloning is unavailable. On that stage it edits the requested XMP
+and existing file-wide text items. A second read checks that the atom edit
+kept the resulting packet byte for byte. Tagform checks the final values
+and asks ffprobe to confirm the movie keys. Frontload checks untouched
+records, media packets and file identity before updating the original inode.
 
-Measured properties of `exiftool -overwrite_original_in_place`:
+#### 9.3.1 Custom names
 
-| Property | Result |
-|---|---|
-| inode | preserved — Finder tags and xattrs survive |
-| atom chain | `ftyp moov free mdat` unchanged — faststart intact |
-| unrelated keys | all preserved |
-| tag growth (+8 KB) | absorbed by consuming the `wide`/`free` padding atom |
+The existing key list in `plan.rs` keeps the compatibility boundary for
+in-place edits. Frontload uses the stored key spelling and rejects ambiguous
+or qualified text items. A custom XMP property outside the native set goes
+to ExifTool with the shipped config on the private stage.
 
-#### 9.3.1 Custom `Keys:` tags need a shipped exiftool config
+#### 9.3.2 Limits
 
-Out of the box exiftool refuses them:
+Changing the layout can require a full copy. The journal has a 64 MiB
+budget for changed ranges, including record overhead, and stores both
+versions of those bytes. An oversized edit or one that needs to move
+fragments stops before publication. No writer is retried after failure.
 
-```
-Warning: Sorry, Keys:Rating doesn't exist or isn't writable
-Warning: Sorry, Keys:Actors doesn't exist or isn't writable
-```
+#### 9.3.3 Recovery
 
-That is the exact wall `rename-footage` hit — hence its comment that "the atoms
-have no equivalent for a rating, and ItemList:Keywords is not writable at all",
-and hence its retreat to XMP. A user-defined config lifts it completely, and all
-four custom keys then round-trip through ffprobe with the other 20 untouched.
+The journal records the inode, both lengths, the original modification
+time and old and new bytes. Frontload flushes it before changing the
+original, then reads the written ranges back and validates the result.
+The original inode, hard links and extended attributes survive publication.
 
-`tagform` ships `assets/tagform.exiftool.cfg` declaring `actors`, `channel`,
-`type`, `rating`, `origin`, `source_url` and `webpage_url` on
-`QuickTime::Keys`, and passes `-config` on ExifTool writes. It is a
-**required runtime asset**, installed alongside the binary — not an optional
-extra, and not something to regenerate at runtime.
-
-#### 9.3.2 Fallbacks
-
-Frontload selects the route before confirmation. If the native survey
-declines a layout, a remux may be planned with XMP restoration when needed.
-An ExifTool error or failed verification ends the job. Never retry the edit
-through a different backend.
-
-#### 9.3.3 The accepted risk
-
-This is the one writer that touches the original before a verified
-replacement exists, which §9.2.1's rule otherwise forbids. The 2026-09-03 audit
-asked for it to be made transactional — copy to a sibling temp, edit that,
-verify, rename over. That would discard the inode, and with it the xattrs,
-Finder tags and ACLs that are the whole reason this path is chosen (the table
-above); task 3 of the same audit then asks for those to be restored by hand,
-which is the same work done worse.
-
-The exposure is narrower than "edits in place" suggests. exiftool writes its
-own temp and copies the bytes back only once the write has succeeded, so the
-window is the copy-back, not the edit. What is accepted:
-
-- A crash or power loss *during the copy-back* can leave a torn file. The
-  write is a few kilobytes into the moov; the copy-back is of the whole file.
-- The verify runs after the copy-back. A result it rejects has already
-  replaced the original, and the report says so — it does not say "the
-  original is untouched", because it is not.
-
-Both are reported, neither is silently absorbed, and the mtime is restored
-after. The fingerprint check in `write::execute` runs before this path too, so it never
-edits a file that is not the one that was probed. Revisit only if a torn
-file is actually seen; the fix then is a clone-and-swap on APFS, which keeps
-the inode's data but not its identity.
+After interruption, `tagform recover FILE` checks the journal against the
+original path. A complete valid result is retained. A partial edit is rolled
+back, including a changed file length. Foreign bytes or an unrecognised
+journal stop recovery. Probes and dry runs never start recovery.
 
 ### 9.4 Filename sync
 
@@ -1688,7 +1652,7 @@ out repaired rather than inheriting the collision.
 `Writer::Ffmpeg` or `Writer::TwoPass` when the native survey declines.
 Use the latter whenever the file carries XMP or the edit creates it.
 An offset overflow during a rewrite stops the job. See the
-[migration results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m8-results)
+[migration results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m9-results)
 for the remaining routes and their tests.
 
 ### 9.6 Matroska

@@ -8,6 +8,7 @@ in `AGENTS.md`.
 
 ### Added
 
+- `tagform recover FILE` finishes or rolls back an interrupted journaled MP4 or MOV edit.
 - `tagform restore SOURCE.mkv COPY.mkv` restores exact Matroska tag groups and reports the remaining byte differences. Use `--group` to limit the write.
 - `tagform diff SOURCE COPY` compares stored metadata byte for byte, shows decoded values where available and flags incomplete reads.
 - A **Quality** row under Rating: a second five-point score, drawn as ticks,
@@ -19,6 +20,7 @@ in `AGENTS.md`.
 
 ### Changed
 
+- In-place MP4 and MOV updates now verify the edits on a private copy, then journal the changes while keeping the original inode, extended attributes and modification time.
 - MP4 and MOV reads and staged writes now handle common XMP fields natively. Remuxes restore the original packet and preserve unrelated XML when editing supported fields.
 - `convert` checks the segment title, chapters and source revision before publishing, and lists custom keys that conflict with reserved Matroska fields under `--lossy`.
 - Staged writes now verify packets and untouched metadata before replacement and refuse to overwrite a file that changed during the write.

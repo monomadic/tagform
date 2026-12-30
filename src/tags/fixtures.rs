@@ -46,7 +46,7 @@ fn every_xmp_field_survives_a_write() {
     r.expect("the write must succeed");
     assert_ne!(
         writer,
-        Writer::Exiftool,
+        Writer::InPlace,
         "the fixture was meant to force a rewrite"
     );
 
@@ -105,10 +105,8 @@ fn xmp_written_to_a_file_without_any_is_not_dropped() {
     );
 }
 
-/// The in-place writer is the one path that edits the original directly, so
-/// its verification is the only thing standing between a declined XMP edit
-/// and a "written" report. Both keys already exist on the file, which is
-/// what routes the plan in place.
+/// Both keys already exist. Independently check both representations
+/// after publishing the verified edit through the original inode.
 #[test]
 fn an_in_place_write_verifies_its_xmp() {
     let dir = workspace("in-place-xmp");
@@ -123,7 +121,7 @@ fn an_in_place_write_verifies_its_xmp() {
     r.expect("the write must succeed");
     assert_eq!(
         writer,
-        Writer::Exiftool,
+        Writer::InPlace,
         "the fixture was meant to stay in place"
     );
 
@@ -1076,22 +1074,22 @@ fn movie_preview_matches_the_compatibility_routes_without_writing() {
     let iso = "+12.34500-123.45600+004.0/";
     // Observed before retiring the duplicate survey. Each row lists the
     // four edits in order, first with F off, then with F on.
-    use Writer::{Exiftool, Ffmpeg, Native, TwoPass};
+    use Writer::{Ffmpeg, InPlace, Native, TwoPass};
     let edits = [
         ("title", "New"),
         ("coordinates", iso),
         ("location", "Lisbon"),
         ("genre", "Drama"),
     ];
-    let native = [Exiftool, Native, Exiftool, Native];
-    let remux_xmp = [Exiftool, TwoPass, Exiftool, TwoPass];
+    let native = [InPlace, Native, InPlace, Native];
+    let remux_xmp = [InPlace, TwoPass, InPlace, TwoPass];
     for (path, off, on) in [
         (mdta, native, [Native; 4]),
         (xmp, native, native),
         (apple, remux_xmp, remux_xmp),
         (
             fragment,
-            [Exiftool, Ffmpeg, Exiftool, Ffmpeg],
+            [InPlace, Ffmpeg, InPlace, Ffmpeg],
             [Ffmpeg, Ffmpeg, TwoPass, Ffmpeg],
         ),
     ] {
@@ -1244,10 +1242,10 @@ fn staged_edits_keep_mode_mtime_and_unrelated_xmp() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn exiftool_keeps_the_inode_and_extended_attributes() {
+fn journaled_updates_keep_the_inode_and_extended_attributes() {
     use std::os::unix::fs::MetadataExt;
     let dir = workspace("inode");
-    let path = tagged(&dir, "in-place.mp4");
+    let path = fixture(&dir, "conflict.mp4", "in-place.mp4");
     let key = "org.tagform.fixture";
     assert!(Command::new("xattr")
         .args(["-w", key, "retained", "--"])
@@ -1257,9 +1255,13 @@ fn exiftool_keeps_the_inode_and_extended_attributes() {
         .success());
     let inode = path.metadata().unwrap().ino();
     let (writer, r) = write_it(&path, &staged(&[("title", "Updated")]), false);
-    assert_eq!(writer, Writer::Exiftool);
+    assert_eq!(writer, Writer::InPlace);
     r.unwrap();
     assert_eq!(path.metadata().unwrap().ino(), inode);
+    assert_eq!(
+        probe::probe_xmp(&path).unwrap()["XMP-dc:Title"],
+        Value::text("Updated")
+    );
     let value = Command::new("xattr")
         .args(["-p", key, "--"])
         .arg(&path)
@@ -1454,4 +1456,59 @@ fn restoring_xmp_does_not_authorize_losing_a_quicktime_title() {
             assert_eq!(tags.xmp["XMP-dc:Title"], Value::text("Other"));
         }
     }
+}
+
+#[test]
+fn in_place_title_edits_keep_each_movie_namespace_and_its_xmp() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = workspace("in-place-namespaces");
+    for name in ["conflict.mp4", "conflict.mov", "common.mp4", "fragment.mp4"] {
+        let path = fixture(&dir, name, name);
+        let before = path.metadata().unwrap();
+        let old = probe::probe(&path).unwrap();
+        let (writer, result) = write_it(&path, &staged(&[("title", "Revision")]), false);
+        assert_eq!(writer, Writer::InPlace, "{name}");
+        result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let after = path.metadata().unwrap();
+        assert_eq!(before.ino(), after.ino());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        assert_eq!(
+            probe::probe_atoms(&path).unwrap()["title"],
+            Value::text("Revision")
+        );
+        if old.xmp.contains_key("XMP-dc:Title") {
+            assert_eq!(
+                probe::probe_xmp(&path).unwrap()["XMP-dc:Title"],
+                Value::text("Revision")
+            );
+        }
+    }
+}
+
+#[test]
+fn a_custom_xmp_writer_only_sees_the_stage() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = workspace("in-place-custom");
+    let path = fixture(&dir, "fields.mp4", "custom.mp4");
+    let inode = path.metadata().unwrap().ino();
+    let (writer, result) = write_it(
+        &path,
+        &staged(&[("title", "Both"), ("xmp:XMP-xmp:CreatorTool", "Camera")]),
+        false,
+    );
+    assert_eq!(writer, Writer::InPlace);
+    result.unwrap();
+    assert_eq!(path.metadata().unwrap().ino(), inode);
+    let external = probe::probe_xmp(&path).unwrap();
+    assert_eq!(external["XMP-xmp:CreatorTool"], Value::text("Camera"));
+    assert_eq!(external["XMP-dc:Title"], Value::text("Both"));
+    let before = std::fs::read(&path).unwrap();
+    let (_, result) = write_it(
+        &path,
+        &staged(&[("title", "Refuse"), ("xmp:XMP-invalid:UnknownTag", "no")]),
+        false,
+    );
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    no_stages(&dir);
 }

@@ -670,7 +670,7 @@ dependencies = [
 [[package]]
 name = "fastmkv"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=05789bcb2266a1a4474d0a69dc7f2b93507c1abc#05789bcb2266a1a4474d0a69dc7f2b93507c1abc"
+source = "git+https://github.com/monomadic/frontload?rev=a41ba6f01bbab6910379f410dc921564ad501769#a41ba6f01bbab6910379f410dc921564ad501769"
 
 [[package]]
 name = "fastrand"
@@ -757,7 +757,7 @@ dependencies = [
 [[package]]
 name = "frontload"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=05789bcb2266a1a4474d0a69dc7f2b93507c1abc#05789bcb2266a1a4474d0a69dc7f2b93507c1abc"
+source = "git+https://github.com/monomadic/frontload?rev=a41ba6f01bbab6910379f410dc921564ad501769#a41ba6f01bbab6910379f410dc921564ad501769"
 dependencies = [
  "blake3",
  "fastmkv",
@@ -774,7 +774,7 @@ dependencies = [
 [[package]]
 name = "frontload-containers"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=05789bcb2266a1a4474d0a69dc7f2b93507c1abc#05789bcb2266a1a4474d0a69dc7f2b93507c1abc"
+source = "git+https://github.com/monomadic/frontload?rev=a41ba6f01bbab6910379f410dc921564ad501769#a41ba6f01bbab6910379f410dc921564ad501769"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1360,7 +1360,7 @@ dependencies = [
 [[package]]
 name = "moover"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=05789bcb2266a1a4474d0a69dc7f2b93507c1abc#05789bcb2266a1a4474d0a69dc7f2b93507c1abc"
+source = "git+https://github.com/monomadic/frontload?rev=a41ba6f01bbab6910379f410dc921564ad501769#a41ba6f01bbab6910379f410dc921564ad501769"
 dependencies = [
  "mp4-atom",
 ]
@@ -1401,7 +1401,7 @@ dependencies = [
 [[package]]
 name = "mp4tags"
 version = "0.1.0"
-source = "git+https://github.com/monomadic/frontload?rev=05789bcb2266a1a4474d0a69dc7f2b93507c1abc#05789bcb2266a1a4474d0a69dc7f2b93507c1abc"
+source = "git+https://github.com/monomadic/frontload?rev=a41ba6f01bbab6910379f410dc921564ad501769#a41ba6f01bbab6910379f410dc921564ad501769"
 dependencies = [
  "anyhow",
  "mp4box",

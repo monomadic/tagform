@@ -2339,7 +2339,7 @@ fn draw_results(f: &mut Frame, area: Rect, r: &WriteResults) {
     if !ok {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "  Files that failed are unchanged; nothing was half-written.",
+            "  Review the errors above before retrying failed files.",
             Style::default().fg(t::muted()),
         )));
     }

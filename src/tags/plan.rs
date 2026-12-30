@@ -1,7 +1,7 @@
 //! Deciding what to write, and which tool should write it (DESIGN §9.1, §9.2).
 //!
 //! Frontload inspects the source without recovering journals. The form
-//! supplies its ExifTool capabilities and translates each route for display.
+//! keeps the established in-place key set and translates each route for display.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,9 +11,8 @@ use crate::model::value::Value;
 use crate::tags::atoms::Layout;
 use crate::tags::probe::FileTags;
 
-/// exiftool's tag name for each container key, as declared in
-/// `assets/tagform.exiftool.cfg`. Measured against a real file: a key missing
-/// from here cannot be updated in place, so the container must be rewritten.
+/// Keep the existing in-place eligibility and the shipped compatibility
+/// names in sync. Frontload writes the stored key directly (DESIGN §9.3).
 pub const EXIFTOOL_KEY_NAMES: &[(&str, &str)] = &[
     ("title", "Title"),
     ("actors", "Actors"),
@@ -67,7 +66,7 @@ pub fn exiftool_name(key: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writer {
     /// In place: preserves XMP, the inode, and xattrs. Cannot add a key.
-    Exiftool,
+    InPlace,
     /// Rebuilds the container and nothing else (DESIGN §9.5): adds keys, keeps
     /// XMP, and keeps every track the remux would destroy. Preferred over both
     /// remux paths wherever the file's layout is one it can handle.
@@ -86,7 +85,7 @@ pub enum Writer {
 impl Writer {
     pub fn label(self) -> &'static str {
         match self {
-            Writer::Exiftool => "in place",
+            Writer::InPlace => "in place",
             Writer::Native => "rewrite container",
             Writer::Ffmpeg => "remux",
             Writer::TwoPass => "remux + restore XMP",
@@ -215,7 +214,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
 fn movie_writer(route: tagform::MovieRoute, has_xmp: bool) -> (Writer, &'static str) {
     use tagform::{MovieRoute, RewriteReason};
     match route {
-        MovieRoute::InPlace => (Writer::Exiftool, "no new keys; keeps XMP, inode and xattrs"),
+        MovieRoute::InPlace => (Writer::InPlace, "no new keys; keeps XMP, inode and xattrs"),
         MovieRoute::Rewrite { adds_key } => (
             Writer::Native,
             if adds_key {
@@ -249,7 +248,7 @@ fn movie_writer(route: tagform::MovieRoute, has_xmp: bool) -> (Writer, &'static 
             Writer::Ffmpeg,
             match reason {
                 RewriteReason::NewKey => "adds a key an in-place write cannot",
-                RewriteReason::UnsupportedKey => "a key exiftool cannot write in place",
+                RewriteReason::UnsupportedKey => "a key outside the in-place set",
                 RewriteReason::FastStart => "faststart needs a remux",
             },
         ),
@@ -391,7 +390,7 @@ mod tests {
     fn updating_an_existing_key_goes_in_place() {
         let f = file(&[("title", "old")], &[]);
         let p = build(&f, &staged(&[("title", Value::text("new"))]), false);
-        assert_eq!(p.writer, Writer::Exiftool);
+        assert_eq!(p.writer, Writer::InPlace);
         assert_eq!(p.atoms, vec![("title".to_string(), "new".to_string())]);
     }
 
@@ -418,7 +417,7 @@ mod tests {
     fn updating_an_xmp_file_stays_in_place() {
         let f = file(&[("title", "old")], &[("XMP-dc:Title", "t")]);
         let p = build(&f, &staged(&[("title", Value::text("new"))]), false);
-        assert_eq!(p.writer, Writer::Exiftool);
+        assert_eq!(p.writer, Writer::InPlace);
     }
 
     #[test]
@@ -528,7 +527,7 @@ mod tests {
         ] {
             assert!(keys.contains(&expected), "missing {expected}");
         }
-        assert_eq!(p.writer, Writer::Exiftool);
+        assert_eq!(p.writer, Writer::InPlace);
     }
 
     /// Location lives only in XMP, so an edit must create the tag rather than

@@ -4,7 +4,7 @@
 
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
-The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m8-results)
+The [results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m9-results)
 record the tested revision pair and remaining compatibility paths.
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
@@ -42,9 +42,10 @@ record the tested revision pair and remaining compatibility paths.
 - [x] **M8.** Use Frontload `05789bc` to read supported movie XMP and edit
   packets on private stages. Check native reads without tools, compare with
   ExifTool, and verify byte preservation after a remux.
-- [ ] **M9.** Replace the in-place ExifTool route once native edits preserve
-  the inode, extended attributes and unedited metadata on the same fixtures.
-  Keep custom property compatibility explicit.
+- [x] **M9.** Frontload `a41ba6f` verifies mixed atom and XMP edits
+  before journaled publication through the original inode. Test hard links,
+  xattrs, mtime, interrupted resizes and custom XMP on a private stage.
+  `tagform recover FILE` explicitly resolves pending movie edits.
 
 ## Write-path safety audit
 
@@ -111,19 +112,13 @@ genuine fail-open. Tick a box, cite the commit.
   with ffmpeg and exiftool installed (the fixture suite needs both). This
   item is cheap and stops the count compounding.
 
-- [x] **8. Document the in-place residual risk.** The exiftool in-place path
-  is kept deliberately (DESIGN §9.3: it preserves inode, xattrs, Finder
-  tags). exiftool writes its own temp and copies back only on success, so
-  the exposed window is the copy-back. Record that as an accepted risk in
-  §9.3, and reword CLAUDE.md invariant 3 to say why this path is the
-  exception rather than contradicting it.
+- [x] **8. Document in-place recovery.** M9 superseded the ExifTool
+  copy-back risk with verified journaled publication. See DESIGN §9.3.3.
 
 ### Deliberately not doing
 
 Recorded so the next audit does not re-raise them.
 
-- **Audit item 1, transactional exiftool writes.** Copy-then-rename discards
-  the inode and xattrs that are the whole reason the path exists. See item 8.
 - **Audit item 3 beyond mtime and mode bits.** ACL, xattr, quarantine and
   creation-time restoration for the native/ffmpeg paths is second-tier.
   Revisit only if the native writer cannot later be made in-place itself.

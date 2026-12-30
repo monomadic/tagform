@@ -1,8 +1,8 @@
 //! Executing a plan (DESIGN §9.2, §9.3).
 //!
-//! Frontload locks and verifies staged edits. Run external providers on
-//! the same private copy before publication. The single ExifTool in-place
-//! operation stays isolated to retain the original inode (DESIGN §9.3.3).
+//! Frontload stages and verifies every edit. Providers only see private
+//! output during writes. Existing movie keys can use journaled publication
+//! to retain the inode and extended attributes (DESIGN §9.3).
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use crate::model::value::Value;
 use crate::tags::atoms;
-use crate::tags::plan::{exiftool_name, junk_clears, FilePlan, Writer};
+use crate::tags::plan::{junk_clears, FilePlan, Writer};
 use crate::tags::probe;
 use crate::tags::rename::NAME_MAX;
 use frontload::metadata::tagform::{MatroskaConversion, Transaction};
@@ -236,14 +236,25 @@ pub fn execute(
     if let Some(reason) = &plan.refusal {
         return Err(WriteError::Failed(anyhow!("{reason}")));
     }
-    match plan.writer {
-        Writer::Exiftool => in_place(plan, on),
+    let result = match plan.writer {
+        Writer::InPlace => in_place(plan, xmp_snapshot, on),
         Writer::Native => native_write(plan, xmp_snapshot, on),
         Writer::Ffmpeg => remux(plan, None, on),
         Writer::TwoPass => remux(plan, Some(xmp_snapshot), on),
         Writer::Matroska => matroska(plan, on),
         Writer::Refused => Err(WriteError::Failed(anyhow!("no approved write route"))),
+    };
+    if plan.writer == Writer::InPlace
+        && result.is_err()
+        && frontload::inplace::journal_path(&plan.path)
+            .try_exists()
+            .unwrap_or(false)
+    {
+        return result.map_err(|err| WriteError::Failed(anyhow!(
+            "{err}. A journal is pending. Run tagform recover FILE at the original path before retrying."
+        )));
     }
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -456,43 +467,29 @@ fn matroska(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
 // in place
 // ---------------------------------------------------------------------------
 
-fn in_place(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
-    step(on, "writing tags in place", 0.0);
-    let mut args: Vec<String> = vec![
-        "-config".into(),
-        config_path().to_string_lossy().into_owned(),
-        "-q".into(),
-        "-overwrite_original_in_place".into(),
-    ];
-    for (key, value) in &plan.atoms {
-        let name = exiftool_name(key).ok_or_else(|| {
-            WriteError::Failed(anyhow!(
-                "{key} cannot be written in place; this is a planning bug"
-            ))
-        })?;
-        args.push(format!("-Keys:{name}={value}"));
-    }
-    args.extend(xmp_args(&plan.xmp));
-    args.push("--".into());
-    args.push(plan.path.to_string_lossy().into_owned());
-
-    let _lock = source(plan)?
-        .lock_in_place(&plan.path)
-        .map_err(shared_error)?;
-    let before = mtime(&plan.path);
-    let result = run("exiftool", &args);
-    if let Some(t) = before {
-        restore_mtime(&plan.path, t);
-    }
-    result.map_err(WriteError::Failed)?;
-    step(on, "verifying", 0.7);
-    verify_atoms(&plan.path, &plan.atoms).map_err(WriteError::Failed)?;
-    // The other writers verify their XMP; this one used to check only the
-    // atoms, so an XMP edit exiftool silently declined was reported written.
-    if !plan.xmp.is_empty() {
-        verify_xmp(&plan.path, &plan.xmp).map_err(WriteError::Failed)?;
-    }
-    Ok(())
+fn in_place(
+    plan: &FilePlan,
+    snapshot: &BTreeMap<String, Value>,
+    on: OnStep<'_>,
+) -> Result<(), WriteError> {
+    step(on, "preparing in-place edit", 0.0);
+    let tx = source(plan)?.begin_edit(&plan.path).map_err(shared_error)?;
+    tx.movie_in_place(
+        &plan.atoms,
+        &plan.xmp,
+        |path| custom_xmp(path, &plan.xmp),
+        |path| {
+            step(on, "verifying", 0.65);
+            verify_atoms(path, &plan.atoms)?;
+            if !plan.xmp.is_empty() {
+                verify_xmp(path, &plan.xmp)?;
+                verify_xmp(path, &merge_xmp(snapshot, &plan.xmp))?;
+            }
+            step(on, "writing tags in place", 0.90);
+            Ok(())
+        },
+    )
+    .map_err(shared_error)
 }
 
 /// XMP list tags append on assignment, so a bare set would grow the list every
@@ -519,19 +516,21 @@ fn xmp_args(xmp: &[(String, Vec<String>)]) -> Vec<String> {
 /// The compatibility command is only needed when the edit itself
 /// includes a custom property outside Frontload's vocabulary.
 fn stage_xmp(tx: &Transaction, changes: &[(String, Vec<String>)]) -> Result<(), WriteError> {
-    tx.movie_xmp_with(changes, |path| {
-        let mut args = vec![
-            "-config".into(),
-            config_path().to_string_lossy().into_owned(),
-            "-q".into(),
-            "-overwrite_original_in_place".into(),
-        ];
-        args.extend(xmp_args(changes));
-        args.push("--".into());
-        args.push(path.to_string_lossy().into_owned());
-        run("exiftool", &args).map_err(Into::into)
-    })
-    .map_err(shared_error)
+    tx.movie_xmp_with(changes, |path| custom_xmp(path, changes))
+        .map_err(shared_error)
+}
+
+fn custom_xmp(path: &Path, changes: &[(String, Vec<String>)]) -> Result<(), frontload::Cause> {
+    let mut args = vec![
+        "-config".into(),
+        config_path().to_string_lossy().into_owned(),
+        "-q".into(),
+        "-overwrite_original".into(),
+    ];
+    args.extend(xmp_args(changes));
+    args.push("--".into());
+    args.push(path.to_string_lossy().into_owned());
+    run("exiftool", &args).map_err(Into::into)
 }
 
 /// Frontload edits only requested properties. Verify the rest against the

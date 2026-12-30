@@ -216,3 +216,69 @@ fn staged_movie_xmp_is_verified_before_publication() {
     assert_eq!(got["XMP-dc:Creator"], Value::text("Camera"));
     assert!(!got.contains_key("XMP-dc:Subject"));
 }
+
+#[test]
+fn verification_failure_or_stage_tampering_never_touches_the_locked_movie() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = workspace("verify-in-place");
+    let path = fixture(&dir, "conflict.mp4", "original.mp4");
+    let before = std::fs::read(&path).unwrap();
+    let id = path.metadata().unwrap().ino();
+    let tags = probe::probe(&path).unwrap();
+    let source = tags.fingerprint.as_ref().unwrap();
+    let plan = plan::build(&tags, &staged(&[("title", "New")]), false);
+    assert_eq!(plan.writer, Writer::InPlace);
+    for tamper in [false, true] {
+        let tx = source.begin_edit(&path).unwrap();
+        let mut verified = false;
+        let result = tx.movie_in_place(
+            &plan.atoms,
+            &plan.xmp,
+            |_| panic!("unexpected provider"),
+            |stage| {
+                assert_ne!(stage.metadata()?.ino(), id);
+                let proposed = probe::probe(stage)?;
+                assert_eq!(proposed.atoms["title"], Value::text("New"));
+                assert_eq!(proposed.xmp["XMP-dc:Title"], Value::text("New"));
+                assert_eq!(std::fs::read(&path)?, before);
+                verified = true;
+                if tamper {
+                    std::fs::write(stage, &before)?;
+                    Ok(())
+                } else {
+                    Err("verification refused".into())
+                }
+            },
+        );
+        assert!(verified && result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(path.metadata().unwrap().ino(), id);
+        assert!(!frontload::inplace::journal_path(&path).exists());
+    }
+}
+
+#[test]
+fn a_fragmented_movie_cannot_move_fragments_to_resize_its_title() {
+    let path = fixture(&workspace("tight-fragments"), "fragment.mp4", "tight.mp4");
+    let before = std::fs::read(&path).unwrap();
+    let (writer, result) = write_it(&path, &staged(&[("title", "New")]), false);
+    assert_eq!(writer, Writer::InPlace);
+    let error = result.unwrap_err();
+    assert!(error.contains("fragment"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn explicit_movie_recovery_leaves_unknown_journals_alone() {
+    let dir = workspace("recover-movie");
+    let path = fixture(&dir, "subject.mp4", "subject.mp4");
+    let run = || crate::recover(std::iter::once(path.to_string_lossy().into_owned()));
+    let before = std::fs::read(&path).unwrap();
+    run().unwrap();
+    let journal = frontload::inplace::journal_path(&path);
+    std::fs::write(&journal, b"pending").unwrap();
+    assert!(run().is_err());
+    assert_eq!(std::fs::read(&journal).unwrap(), b"pending");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(crate::recover(std::iter::empty()).is_err());
+}

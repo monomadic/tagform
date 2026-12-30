@@ -61,7 +61,7 @@ cp assets/tagform.exiftool.cfg ~/.local/bin/assets/
 ```
 
 Keep **`assets/tagform.exiftool.cfg`** under the directory containing the
-installed binary. ExifTool needs it to write custom `Keys:` tags. A build
+installed binary for compatibility with custom ExifTool writes. A build
 run from the checkout can use the source copy. Cargo alone installs only
 the executable.
 
@@ -78,6 +78,7 @@ tagform show/*.mp4               # open a batch — bulk edit mode
 tagform --print-json clip.mp4    # what tagform sees, as JSON
 tagform --print-schema           # every field and the keys it reads/writes
 tagform diff orig.mp4 copy.mp4   # compare stored metadata bytes
+tagform recover clip.mp4          # resolve an interrupted in-place edit
 tagform restore orig.mkv copy.mkv # restore original Matroska tag groups
 tagform clone orig.mp4 copy.mp4  # copy one file's tags onto others, headless
 tagform clone --only="title, tags" orig.mp4 *.interp.mp4
@@ -178,9 +179,9 @@ to flatten.
 </p>
 
 The original is **never modified until a verified replacement exists**. The
-writer builds a sibling temp file, proves its duration, tags and layout, and
-only then renames it over the original. Any failure leaves the original
-untouched. Keys no field claims are carried through unchanged.
+writer checks a private copy first. Rewrites replace the original by rename.
+In-place movie edits use a journal to keep the original inode and extended
+attributes. Keys no field claims are carried through unchanged.
 
 The write runs in the background, as a queue. The form stays live while it
 drains. The batch's bar sits bottom right, under the mode bar, weighted by
@@ -375,15 +376,17 @@ and uncommon or ambiguous values. Every movie write still gets an
 independent ffprobe check.
 
 If duplicate boxes or conflicting keys make the write destination ambiguous,
-the movie opens read only. A pending Frontload journal needs recovery before
-you reopen the file. Opening the form and running `clone --dry-run` leave
-the journal untouched.
+the movie opens read only. If a journaled movie edit was interrupted,
+run **`tagform recover FILE`** at the original path before reopening it.
+Recovery checks the file identity and changed bytes. It keeps a complete,
+valid edit or rolls back a partial one. It refuses unrelated or damaged
+journals. Opening the form and running `clone --dry-run` leave journals alone.
 
 **3. An ffmpeg remux destroys XMP** — totally, silently, with no flag to
 prevent it — **and cannot carry an iPhone clip's timed-metadata tracks**. That
 is why the writer chooses its backend from the file's *contents*, never from a
-preference: exiftool in place for a plain update, otherwise a native rewrite of
-the container that adds keys while keeping both. ffmpeg remains the fallback
+preference. Frontload updates supported existing keys in place and can
+rewrite the container to add new ones. ffmpeg remains the fallback
 for the layouts the native writer declines. There is deliberately **no flag
 to override the choice** — every such flag is a flag that lets you destroy XMP.
 
@@ -394,9 +397,13 @@ and translations intact. Custom properties outside the native set still
 use ExifTool. An unsafe or ambiguous packet edit stops the write.
 Publication checks the final values, untouched records, packet contents,
 timing and source identity, then preserves the original mode and modification
-time. A failed check stops that job without switching writers. The single
-ExifTool in-place command stays separate to retain the inode and extended
-attributes. It has no rollback if ExifTool fails mid-write.
+time. A failed check stops that job without switching writers.
+
+For an in-place edit, Frontload clones or copies the movie, verifies the
+result and saves the old and new byte ranges beside the original. A copy
+can need space for the entire movie. Frontload refuses edits that would
+move movie fragments or exceed 64 MiB of journaled changes. ExifTool only
+writes to the private copy for custom XMP outside the native set.
 
 ## Matroska
 
@@ -467,7 +474,7 @@ Not built yet: composing the two filename grammars in-process (parsing them is
 `i f`), the rest of seeding, headless `--set`/`--apply`, and a config file.
 [DESIGN.md](DESIGN.md) §16 says what is next and why.
 
-Use `--help` for the form options and the headless `diff`, `restore`, `clone`
+Use `--help` for the form options and the headless `diff`, `restore`, `recover`, `clone`
 and `convert` commands.
 
 ## Development

@@ -15,7 +15,7 @@ integration = []
 
 [dependencies]
 # Shared fields, snapshots, native XMP, edits, byte comparison and transfer rules.
-frontload = { git = "https://github.com/monomadic/frontload", rev = "05789bcb2266a1a4474d0a69dc7f2b93507c1abc" }
+frontload = { git = "https://github.com/monomadic/frontload", rev = "a41ba6f01bbab6910379f410dc921564ad501769" }
 ratatui       = "0.30"
 crossterm     = "0.29"
 ratatui-image = "11"

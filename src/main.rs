@@ -74,6 +74,36 @@ fn main() {
     }
 }
 
+/// A journal may cover a partially written header. Recover before any
+/// container probe, and only on an explicit request (DESIGN §9.3.3).
+fn recover(mut args: impl Iterator<Item = String>) -> Result<()> {
+    use frontload::inplace::{recover_movie, Recovery};
+    let usage = "Usage: tagform recover FILE";
+    let Some(name) = args.next() else {
+        bail!("{usage}")
+    };
+    if args.next().is_some() {
+        bail!("{usage}");
+    }
+    if matches!(name.as_str(), "-h" | "--help") {
+        println!(
+            "{usage}\nFinish or roll back a journaled MP4/MOV edit. Use the original file path."
+        );
+        return Ok(());
+    }
+    if name.starts_with('-') {
+        bail!("{usage}");
+    }
+    let message = match recover_movie(std::path::Path::new(&name))? {
+        Recovery::Clean => "no pending edit",
+        Recovery::Completed => "verified and completed the edit",
+        Recovery::RolledBack => "restored the original movie",
+        Recovery::Discarded => bail!("incomplete journal"),
+    };
+    println!("{name}: {message}");
+    Ok(())
+}
+
 fn run() -> Result<()> {
     // A subcommand only in first position, so a file that happens to be named
     // `clone` is still openable as `./clone`.
@@ -81,6 +111,10 @@ fn run() -> Result<()> {
     if args.peek().map(String::as_str) == Some("diff") {
         args.next();
         std::process::exit(diff::run(args)?);
+    }
+    if args.peek().map(String::as_str) == Some("recover") {
+        args.next();
+        return recover(args);
     }
     if args.peek().map(String::as_str) == Some("restore") {
         args.next();
@@ -252,6 +286,7 @@ pub(crate) fn custom_keys(files: &[FileTags]) -> BTreeMap<String, Agg> {
 const USAGE_HEAD: &str = "\
 Usage: tagform [OPTIONS] FILE...
        tagform diff SOURCE COPY                         (diff --help for more)
+       tagform recover FILE                             (interrupted movie edit)
        tagform restore SOURCE.mkv COPY.mkv              (restore --help for more)
        tagform clone [--only=FIELDS] SOURCE TARGET...   (clone --help for more)
        tagform convert [--lossy] FILE...                (convert --help for more)
