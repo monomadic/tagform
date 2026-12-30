@@ -1,7 +1,6 @@
-//! Write-path tests (DESIGN §14). Copy checked-in synthetic containers
-//! before every edit. Only the real providers, writers and independent
-//! readers under test need external tools. See tests/fixtures/generate.py
-//! for the recipes and tests/fixtures/README.md for regeneration.
+//! Integration tests (DESIGN §14). Real movie providers and independent
+//! verification require ExifTool and FFmpeg, even on pre-generated inputs.
+//! Run with `cargo test --features integration`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,60 +13,13 @@ use crate::model::schema::field_by_id;
 use crate::model::value::Value;
 use crate::tags::atoms;
 use crate::tags::plan::{self, Writer};
-use crate::tags::probe::{self, FileTags};
+use crate::tags::probe;
+use crate::tags::test_media::{fixture, matroska, staged, text, workspace, write_it};
 use crate::tags::write;
-
-/// A directory of this test's own, so tests that mutate their fixtures cannot
-/// collide with each other under `cargo test`'s thread pool.
-fn workspace(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("tagform-fixtures-{}/{test}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("making the fixture directory");
-    dir
-}
-
-/// Use a writable copy even when the source checkout is read-only.
-/// The filename matters to muxer selection, sibling discovery and renaming.
-pub(crate) fn fixture(dir: &Path, source: &str, name: &str) -> PathBuf {
-    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/media")
-        .join(source);
-    let path = dir.join(name);
-    let data = std::fs::read(&input).unwrap_or_else(|e| panic!("reading {}: {e}", input.display()));
-    std::fs::write(&path, data).unwrap();
-    path
-}
 
 /// An mdta-tagged file with moov at the end.
 fn tagged(dir: &Path, name: &str) -> PathBuf {
     fixture(dir, "tagged.mp4", name)
-}
-
-fn staged(pairs: &[(&str, &str)]) -> BTreeMap<String, Value> {
-    pairs
-        .iter()
-        .map(|(k, v)| (k.to_string(), Value::Text(v.to_string())))
-        .collect()
-}
-
-/// Plan and execute, the way the form does.
-fn write_it(
-    path: &Path,
-    edits: &BTreeMap<String, Value>,
-    faststart: bool,
-) -> (Writer, Result<(), String>) {
-    let tags = probe::probe(path).expect("probing the fixture");
-    let plan = plan::build(&tags, edits, faststart);
-    let mut on = |_: write::Step| {};
-    let r = write::execute(&plan, &tags.xmp, &mut on).map_err(|e| e.to_string());
-    (plan.writer, r)
-}
-
-/// Probed names are lower-cased; a key is asked for in the case it is written.
-fn text(t: &FileTags, key: &str) -> Option<String> {
-    t.atoms.get(&key.to_ascii_lowercase()).map(|v| match v {
-        Value::Text(s) => s.clone(),
-        Value::List(l) => l.join(", "),
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -573,24 +525,6 @@ fn an_hevc_m4v_can_be_remuxed() {
     );
 }
 
-/// `.mov` is the one extension where the muxer is a real difference in what
-/// gets written rather than a naming one (docs/CONTAINER.md §1.2), so it keeps
-/// the mov muxer while everything else is mp4.
-#[test]
-fn only_mov_gets_the_mov_muxer() {
-    for (name, want) in [
-        ("a.mov", "mov"),
-        ("a.QT", "mov"),
-        ("a.mp4", "mp4"),
-        ("a.m4v", "mp4"),
-        ("a.M4V", "mp4"),
-        ("a.m4a", "mp4"),
-        ("a", "mp4"),
-    ] {
-        assert_eq!(write::muxer_for(Path::new(name)), want, "for {name}");
-    }
-}
-
 // ---------------------------------------------------------------------------
 // the capture time -- where a camera that is not an iPhone keeps it
 // ---------------------------------------------------------------------------
@@ -648,14 +582,6 @@ fn a_cameras_creation_time_is_the_date_and_survives_a_remux() {
 // ---------------------------------------------------------------------------
 // matroska -- §9.6
 // ---------------------------------------------------------------------------
-
-/// The original error, turned around: an `.mkv` with an attachment, which
-/// the MP4 muxer cannot carry and the remux therefore choked on. Written
-/// by the Matroska backend it keeps the attachment, the streams and the
-/// tags no field claims.
-fn matroska(dir: &Path, name: &str) -> PathBuf {
-    fixture(dir, "attachment.mkv", name)
-}
 
 fn stream_kinds(path: &Path) -> Vec<String> {
     write::probe_streams(path)
@@ -773,21 +699,6 @@ fn a_matroska_title_is_written_once() {
     assert!(text(&probe::probe(&f).unwrap(), "title").is_none());
 }
 
-/// A global title is still readable if the segment has no usable title.
-#[test]
-fn matroska_title_falls_back_to_the_global_tag() {
-    let dir = workspace("mkv-title-fallback");
-    for (name, title) in [("absent.mkv", None), ("empty.mkv", Some(""))] {
-        let path = matroska(&dir, name);
-        let mut edit = mkv_edit::open(&path).unwrap();
-        edit.set_title(title).unwrap();
-        edit.set("TITLE", "Fallback").unwrap();
-        edit.plan().unwrap().apply().unwrap();
-        let file = probe::probe(&path).unwrap();
-        assert_eq!(text(&file, "title").as_deref(), Some("Fallback"));
-    }
-}
-
 /// Spellings that differ only in case are one key: the last is shown, and
 /// a write leaves one.
 #[test]
@@ -824,23 +735,6 @@ fn matroska_without_padding_updates_in_place() {
     let mkv = mkv_edit::open(&f).unwrap();
     assert!(!mkv.seating().front, "sent to the end, not re-seated");
     assert_eq!(mkv.seating().tags_padding, 0);
-}
-
-/// A stream capture has no sizes. It is shown, and a write to it fails
-/// with the reason and leaves it alone.
-#[test]
-fn a_matroska_file_that_cannot_be_edited_is_left_alone() {
-    let dir = workspace("mkv-live");
-    let live = fixture(&dir, "live.mkv", "live.mkv");
-    let bytes = std::fs::read(&live).unwrap();
-
-    let tags = probe::probe(&live).expect("it is still read");
-    assert!(tags.read_only().is_some_and(|r| r.contains("unknown size")));
-    assert_eq!(text(&tags, "category").as_deref(), Some("Footage"));
-    let (_, r) = write_it(&live, &staged(&[("genre", "Test")]), true);
-    let e = r.expect_err("it cannot be written");
-    assert!(e.contains("unknown size"), "{e}");
-    assert_eq!(std::fs::read(&live).unwrap(), bytes);
 }
 
 /// mkvmerge puts the tags after the clusters and statistics on each track.
@@ -1084,16 +978,6 @@ fn a_conversion_that_would_lose_something_is_refused() {
     assert_eq!(text(&got, "title").as_deref(), Some("Original"));
 }
 
-#[test]
-fn a_matroska_file_is_not_converted_to_itself() {
-    let dir = workspace("convert-mkv");
-    let f = matroska(&dir, "m.mkv");
-    let e = crate::convert::convert(&f, true, false)
-        .unwrap_err()
-        .to_string();
-    assert!(e.contains("already a Matroska file"), "{e}");
-}
-
 /// Pin the independent reads and the conflicts observed during the M3
 /// comparison. A matching display can hide a lost atom.
 #[test]
@@ -1160,37 +1044,6 @@ fn snapshots_preserve_movie_and_matroska_inputs() {
             ),
         ])
     );
-}
-
-#[test]
-fn matroska_previews_for_both_padding_choices() {
-    use crate::tags::mkv;
-    use frontload::metadata::tagform::MatroskaLayout::{Append, InPlace, Reseat, Unchanged};
-    let dir = workspace("preview-mkv");
-    let path = matroska(&dir, "layout.mkv");
-    let file = probe::probe(&path).unwrap();
-    let bytes = std::fs::read(&path).unwrap();
-    let long = "long ".repeat(100);
-    for (changes, expected) in [
-        (staged(&[("title", "Original")]), [Unchanged, Unchanged]),
-        (staged(&[("category", "Live")]), [InPlace, Reseat]),
-        (staged(&[("title", &long)]), [Reseat, Reseat]),
-        (
-            staged(&[("synopsis", &long), ("location", "Porto")]),
-            [Append, Reseat],
-        ),
-    ] {
-        let (atoms, xmp) = plan::keys(&file, &changes);
-        for (pad, layout) in [false, true].into_iter().zip(expected) {
-            let route = mkv::route(&file, &atoms, &xmp, pad).unwrap();
-            assert_eq!(route, layout, "pad={pad}, {changes:?}");
-        }
-    }
-    let unmapped = staged(&[("xmp:XMP-test:Private", "value")]);
-    let refused = plan::build(&file, &unmapped, true);
-    assert!(refused.refusal.as_deref().unwrap().contains("no mapping"));
-    assert!(write::execute(&refused, &file.xmp, &mut |_| {}).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 
 #[test]

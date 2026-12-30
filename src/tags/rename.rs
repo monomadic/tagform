@@ -418,7 +418,8 @@ fn entry_exists(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tags::fixtures::fixture;
+    #[cfg(feature = "integration")]
+    use crate::tags::test_media::fixture;
 
     #[test]
     fn a_bare_filename_is_checked_in_the_current_directory() {
@@ -481,6 +482,7 @@ mod tests {
 
     /// A Matroska file is named here, from its own tags, and moved without
     /// `rename-video` -- which would refuse it.
+    #[cfg(feature = "integration")]
     #[test]
     fn a_matroska_file_is_named_from_its_tags_and_moved() {
         let dir = std::env::temp_dir().join("tagform-rename-mkv");
@@ -514,6 +516,7 @@ mod tests {
     /// MP4 names are the ones `rename-video` composed: the strings below are
     /// its `--print-target` on files built the same way (the footage one at
     /// 25 fps rather than 30).
+    #[cfg(feature = "integration")]
     #[test]
     fn an_mp4_is_named_as_rename_video_names_it() {
         let dir = std::env::temp_dir().join("tagform-rename-mp4");

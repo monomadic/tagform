@@ -288,6 +288,7 @@ mod tests {
     /// not read as for one with no XMP, differing only in exit status. The
     /// old code read the first as the second and let the planner route a
     /// file it knew nothing about to a bare remux.
+    #[cfg(feature = "integration")]
     #[test]
     fn an_unreadable_file_is_an_error_not_an_absence_of_xmp() {
         let dir = std::env::temp_dir().join(format!("tagform-probe-{}", std::process::id()));

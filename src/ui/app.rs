@@ -688,6 +688,11 @@ impl App {
     }
 
     fn spawn_media(&self, idx: usize) {
+        // Synthetic form rows have no backing media for ffprobe to inspect.
+        #[cfg(test)]
+        if self.files[idx].fingerprint.is_none() {
+            return;
+        }
         let path = self.files[idx].path.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -3496,13 +3501,14 @@ mod tests {
 
     /// ⌘U loads every video next to the open file, and only videos -- a
     /// non-media sibling in the same folder is left out.
+    #[cfg(feature = "integration")]
     #[test]
     fn cmd_u_loads_every_video_sibling_and_nothing_else() {
         let dir =
             std::env::temp_dir().join(format!("tagform-app-tests-{}-siblings", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let one_path = crate::tags::fixtures::fixture(&dir, "one.mp4", "a.mp4");
-        crate::tags::fixtures::fixture(&dir, "two.mov", "b.mov");
+        let one_path = crate::tags::test_media::fixture(&dir, "one.mp4", "a.mp4");
+        crate::tags::test_media::fixture(&dir, "two.mov", "b.mov");
         let junk_path = dir.join("notes.txt");
         std::fs::write(&junk_path, b"not a video").unwrap();
 

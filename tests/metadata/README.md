@@ -40,7 +40,7 @@ Keep the JSON fixtures independent of the implementation under test. Review
 and explain any changes before replacing them.
 
 The original M3 reader comparisons passed before M7 removed the duplicate
-readers. Run `cargo test --locked snapshots_preserve_movie_and_matroska_inputs`
+readers. Run `cargo test --locked --features integration snapshots_preserve_movie_and_matroska_inputs`
 for independent ffprobe checks of mdta, iTunes MP4, MOV and a header date,
 plus explicit assertions on XMP lists, title conflicts and Matroska aliases.
 The replay checks the resolved reports. Inspect `partial.png` for the

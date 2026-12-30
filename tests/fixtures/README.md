@@ -11,7 +11,9 @@ No test downloads media or invokes a fixture generator by default.
   undamaged reference. Keep the complete, damaged and salvaged files from
   the same run. The remaining `replay/` files cover transfers and UI checks.
 
-The suite still exercises Tagform's real FFmpeg remux and conversion paths,
+Plain `cargo test` checks native reads, placement previews and refusals
+without invoking any external program. `cargo test --features integration`
+also exercises Tagform's real FFmpeg remux and conversion paths,
 ExifTool property reads and writes, and ffprobe verification. MKVToolNix
 adds optional interoperability checks. The stored `merged.mkv` exercises
 that layout even on machines without MKVToolNix.
@@ -31,6 +33,6 @@ python3 tests/fixtures/generate.py "$out/fixtures" --frontload ../frontload
 The script uses synthetic sources and refuses an existing output directory.
 Container identifiers, timestamps and encoder versions can vary. Review and
 copy only the intended samples into the matching directories here, then run
-`cargo test --locked` and the [CLI replay](../metadata/README.md). Review
+`cargo test --locked --features integration` and the [CLI replay](../metadata/README.md). Review
 any changed expectations separately. The generator never updates expected
 JSON or screenshots.

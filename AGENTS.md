@@ -82,8 +82,8 @@ src/tags/
   atoms.rs          atom-chain parse, faststart/Layout detection
   plan.rs           what to write and which backend writes it.
   mkv.rs            EBML detection and Matroska placement messages
-  fixtures.rs       test-only: copies checked-in media for write-path, rename
-                    and sibling-loading tests (§14).
+  test_media.rs     shared disposable copies and native fixture tests (§14)
+  fixtures.rs       integration tests using real external media tools (§14)
   write.rs          executes a plan. The remux, the verify, the rename.
 src/ui/
   app.rs            event loop, modal state, focus ring, undo/redo, the
@@ -103,19 +103,21 @@ writes five. That fan-out is the reason the tool exists.
 ## Commands
 
 ```bash
-cargo test                      # unit tests live in-file under #[cfg(test)]
+cargo test                        # tests with no external tools
+cargo test --features integration # include tests requiring real media tools
 cargo run -- FILE...            # the form
 cargo run -- --print-json FILE... # model as JSON — the fastest way to inspect a real file
 cargo run -- --print-schema       # the field schema as JSON — what we write vs what we read
 cargo build --release
 ```
 
-`cargo test` uses temporary copies of synthetic files under
-`tests/fixtures/media/`. The real remux, conversion, XMP and verification
-paths still need `ffmpeg`, `ffprobe` and `exiftool` on PATH.
+Both suites work on temporary copies under the system temp directory.
+Inputs live in `tests/fixtures/media/`. Only the integration suite needs
+`ffmpeg`, `ffprobe` and `exiftool` on PATH. MKVToolNix enables extra checks.
 
-CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, strict clippy and
-`cargo test` on every push and PR; keep all three green locally before
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, strict all-feature
+Clippy and the default suite on every push and PR. Pull requests and tags
+also run the integration suite. Keep both suites green locally before
 pushing. `tests/` holds two shell
 scripts that mutate real files — `container-experiment.sh` regenerates
 `docs/CONTAINER.md`'s numbers, `write-paths.sh` exercises the write path.

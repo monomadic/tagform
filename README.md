@@ -66,7 +66,7 @@ run from the checkout can use the source copy. Cargo alone installs only
 the executable.
 
 Optional: `yt-dlp` backs the `i u` import, and `rename-video` backs the `r`
-rename. Nothing else needs them. With MKVToolNix installed, `cargo test` also
+rename. Nothing else needs them. With MKVToolNix installed, the integration suite also
 checks the output with `mkvmerge` and exercises edits by `mkvpropedit`.
 Tagform itself never calls them.
 
@@ -469,15 +469,20 @@ and `convert` commands.
 ## Development
 
 ```bash
-cargo test --locked               # unit tests and write-path checks on disposable copies
+cargo test                        # no external programs needed by the tests
+cargo test --features integration # also exercise real media tools
 cargo run -- FILE...              # the form
 cargo run -- --print-json FILE... # the model as JSON — the fastest way to inspect a file
 ```
 
-The Rust suite and [metadata replay](tests/metadata/README.md) use
-[pre-generated media](tests/fixtures/README.md) from this checkout.
-Keep `ffmpeg`, `ffprobe` and `exiftool` on `PATH` for the actual remux,
-conversion, XMP and independent verification tests.
+The default suite includes form tests and native checks on disposable
+copies of [stored media](tests/fixtures/README.md). The integration suite
+and [CLI replay](tests/metadata/README.md) require `ffmpeg`, `ffprobe` and
+`exiftool` on `PATH` for actual remuxes, conversion, XMP and verification.
+The feature only controls test selection. CI runs the default suite on
+every push and adds the integration suite on pull requests and tags.
+
+
 The screenshots above are regenerated with
 [docs/screenshots/capture.sh](docs/screenshots/capture.sh), which drives the
 binary through a pseudo-terminal.

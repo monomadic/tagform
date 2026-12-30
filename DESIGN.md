@@ -2035,9 +2035,9 @@ is the point of the split and the one structural rule worth keeping.
 
 ## 14. Testing
 
-No CI, so tests have to be worth running by hand.
-
-**Built** — `cargo test`, no fixtures, tests live in-file under `#[cfg(test)]`:
+**Default suite.** `cargo test` runs without launching external tools.
+Synthetic form rows skip background media probes. CI runs the test
+executables with an isolated `PATH` on every push and pull request.
 
 - `ui/edit.rs` — the largest suite: control behaviour, the URL validation table
   in §5.5, date normalisation, list and hashtag splitting
@@ -2056,12 +2056,16 @@ upgrade; the findings are version-specific.
 real files. Both scripts mutate real media, which is why neither runs from
 `cargo test`.
 
-**Fixtures** — `tags/fixtures.rs` runs under plain `cargo test`. It copies
+**Fixtures.** `tags/test_media.rs` checks native reads, preview and refusal
+paths under plain `cargo test`. Its shared helper copies
 [pre-generated media](tests/fixtures/README.md) into per-test directories
 so all environments start with the same container bytes. Rename and sibling
 tests use the same helper. The CLI replay copies its own inputs, including
 a matching set of complete, damaged and salvaged Matroska files.
 
+**Integration.** `cargo test --features integration` also runs
+`tags/fixtures.rs`, the external reader and rename tests and the form’s
+sibling-loading test. CI runs these on pull requests and tags.
 FFmpeg runs during actual remux and conversion. ExifTool reads and edits
 movie properties and ffprobe independently checks the results. Generating
 the containers and seeding XMP are separate, opt-in maintenance steps.

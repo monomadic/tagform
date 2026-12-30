@@ -1,10 +1,6 @@
-# Test real remuxes, conversions, XMP and independent reads on stored fixtures.
 name: ci
 
-on:
-  push:
-    branches: [main]
-  pull_request:
+on: [push, pull_request]
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,15 +14,19 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: install ffmpeg and exiftool
+      - name: install build dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q ffmpeg libimage-exiftool-perl libchafa-dev libglib2.0-dev pkg-config
-          ffmpeg -version | head -1
-          exiftool -ver
+          sudo apt-get install -y -q libchafa-dev libglib2.0-dev pkg-config
       - name: fmt
         run: cargo fmt --check
       - name: clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: test
-        run: cargo test --locked
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: native tests without external tools
+        # Only the test executables get an empty search path. Cargo still needs the linker.
+        run: cargo test --locked --config "target.'cfg(unix)'.runner = ['/usr/bin/env', 'PATH=/nonexistent']"
+      - name: integration tests
+        if: github.event_name == 'pull_request' || github.ref_type == 'tag'
+        run: |
+          sudo apt-get install -y -q ffmpeg libimage-exiftool-perl mkvtoolnix
+          cargo test --locked --features integration

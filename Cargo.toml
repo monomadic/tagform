@@ -9,6 +9,10 @@ license = "MIT"
 name = "tagform"
 path = "src/main.rs"
 
+[features]
+# Include tests that invoke external programs. No effect on the application.
+integration = []
+
 [dependencies]
 # Shared fields, snapshots, edits, byte comparison and transfer rules (M2–M6).
 frontload = { git = "https://github.com/monomadic/frontload", rev = "6f67148abed788ba932485002d466fc184622106" }

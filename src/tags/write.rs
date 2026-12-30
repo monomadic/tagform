@@ -1084,6 +1084,24 @@ fn run(program: &str, args: &[String]) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// `.mov` is the one extension where the muxer is a real difference in what
+    /// gets written rather than a naming one (docs/CONTAINER.md §1.2), so it keeps
+    /// the mov muxer while everything else is mp4.
+    #[test]
+    fn only_mov_gets_the_mov_muxer() {
+        for (name, want) in [
+            ("a.mov", "mov"),
+            ("a.QT", "mov"),
+            ("a.mp4", "mp4"),
+            ("a.m4v", "mp4"),
+            ("a.M4V", "mp4"),
+            ("a.m4a", "mp4"),
+            ("a", "mp4"),
+        ] {
+            assert_eq!(muxer_for(Path::new(name)), want, "for {name}");
+        }
+    }
+
     #[test]
     fn low_space_blocks_staging_before_any_writer_runs() {
         let need = 4096 + HEADROOM;
