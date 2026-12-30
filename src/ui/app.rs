@@ -271,12 +271,10 @@ impl WriteProgress {
     }
 }
 
-/// One file's turn in the write queue: its plan, and the XMP it held when
-/// the plan was built, which the writer checks its result against.
+/// The confirmed plan includes the expected metadata after the edit.
 struct Job {
     file: usize,
     plan: FilePlan,
-    xmp: BTreeMap<String, Value>,
     /// Rename the file from its tags once they are written. `r` on a file
     /// with edits pending flags this rather than renaming from the values
     /// the write is about to replace.
@@ -987,7 +985,6 @@ impl App {
                 let bytes = file_bytes(&plan.path);
                 Some(Job {
                     file,
-                    xmp: self.files[file].xmp.clone(),
                     plan,
                     rename,
                     bytes,
@@ -1072,7 +1069,7 @@ impl App {
                         total_bytes,
                     })));
                 };
-                let res = write::execute(&job.plan, &job.xmp, &mut on).map_err(|e| e.to_string());
+                let res = write::execute(&job.plan, &mut on).map_err(|e| e.to_string());
                 match &res {
                     Ok(()) => written.push(job.plan.path.clone()),
                     // A bad file in a batch must not cost the others their write.
@@ -1206,8 +1203,7 @@ impl App {
             path: self.files[file].path.clone(),
             fingerprint: None,
             writer: crate::tags::plan::Writer::Native,
-            atoms: Vec::new(),
-            xmp: Vec::new(),
+            edits: Default::default(),
             faststart: false,
             layout: frontload::mp4::Layout::FastStart,
             why: "test",
@@ -1218,7 +1214,6 @@ impl App {
             .map(|&file| Job {
                 file,
                 plan: plan(file),
-                xmp: BTreeMap::new(),
                 rename: false,
                 bytes: 0,
             })
@@ -1367,7 +1362,6 @@ impl App {
             let bytes = file_bytes(&file.path);
             q.waiting[at] = Job {
                 file: i,
-                xmp: file.xmp.clone(),
                 plan,
                 rename,
                 bytes,
@@ -2503,7 +2497,6 @@ impl App {
             let bytes = file_bytes(&self.files[file].path);
             q.waiting.push_back(Job {
                 file,
-                xmp: self.files[file].xmp.clone(),
                 plan,
                 rename,
                 bytes,
@@ -3429,7 +3422,12 @@ mod tests {
         app.prepare_write();
 
         let plans = app.pending.as_ref().expect("a plan for the sound fields");
-        let keys: Vec<&str> = plans[0].atoms.iter().map(|(k, _)| k.as_str()).collect();
+        let keys: Vec<&str> = plans[0]
+            .edits
+            .atoms()
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
         assert!(keys.contains(&"title"), "{keys:?}");
         assert!(!keys.contains(&"keywords"), "{keys:?}");
         assert!(app.status.contains("Tags not written"), "{}", app.status);

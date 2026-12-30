@@ -1,67 +1,15 @@
 //! Deciding what to write, and which tool should write it (DESIGN §9.1, §9.2).
 //!
-//! Frontload inspects the source without recovering journals. The form
-//! keeps the established in-place key set and translates each route for display.
+//! Frontload expands edits and checks eligibility. The form translates
+//! the chosen route or refusal for display.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::model::schema::{field_by_id, JUNK_KEYS};
+use crate::model::schema::field_by_id;
 use crate::model::value::Value;
 use crate::tags::probe::FileTags;
 use frontload::mp4::{self, Layout};
-
-/// Keep the existing in-place eligibility and the shipped compatibility
-/// names in sync. Frontload writes the stored key directly (DESIGN §9.3).
-pub const EXIFTOOL_KEY_NAMES: &[(&str, &str)] = &[
-    ("title", "Title"),
-    ("actors", "Actors"),
-    ("artist", "Artist"),
-    ("rating", "RatingStars"),
-    ("quality", "QualityK"),
-    ("description", "Description"),
-    ("webpage_url", "WebpageUrl"),
-    ("source_url", "SourceUrl"),
-    ("purl", "Purl"),
-    ("comment", "Comment"),
-    ("original_url", "OriginalUrl"),
-    ("channel", "Channel"),
-    ("album_artist", "AlbumArtistK"),
-    ("album", "Album"),
-    ("keywords", "Keywords"),
-    ("category", "Category"),
-    ("genre", "Genre"),
-    ("variant", "Variant"),
-    // Kept: files tagged before the rename carry `type`, and an in-place
-    // update of one has to be able to name it (DESIGN §3.4).
-    ("type", "Type"),
-    ("media_type", "MediaTypeK"),
-    ("date", "DateK"),
-    ("synopsis", "SynopsisK"),
-    ("origin", "Origin"),
-    ("location", "Location"),
-    ("track", "TrackK"),
-    // `com.apple.quicktime.location.ISO6709` is deliberately absent, although
-    // exiftool's own Keys table has it as `GPSCoordinates`: exiftool re-renders
-    // the value on write, so the string would not round-trip, and adding the
-    // key to an ffmpeg-made file in place mis-pairs the whole keys box
-    // (docs/CONTAINER.md). Absent here, coordinates always go through a
-    // rewrite, which writes the string verbatim.
-    // `K` suffix like the others: exiftool already has an EXIF `Orientation`,
-    // and a bare name would be ambiguous in its messages even under `Keys:`.
-    ("orientation", "OrientationK"),
-    ("date_added", "DateAdded"),
-];
-
-#[cfg(test)]
-use frontload::metadata::tagform::REWRITE_ONLY_KEYS;
-
-pub fn exiftool_name(key: &str) -> Option<&'static str> {
-    EXIFTOOL_KEY_NAMES
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, n)| *n)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writer {
@@ -102,12 +50,8 @@ pub struct FilePlan {
     /// file that no longer matches it.
     pub fingerprint: Option<crate::tags::probe::Fingerprint>,
     pub writer: Writer,
-    /// Container key -> new value. An empty value deletes the key.
-    pub atoms: Vec<(String, String)>,
-    /// XMP tag -> values. Written whenever the file already carries that tag,
-    /// because XMP wins on read: updating only the atom would leave the form
-    /// showing the old value and look like the edit did nothing.
-    pub xmp: Vec<(String, Vec<String>)>,
+    /// The same edits and retained properties travel through the queue.
+    pub edits: tagform::WritePlan,
     /// The one layout switch. For MP4 it asks for the moov at the front;
     /// for Matroska, for the tags at the front with room after them.
     pub faststart: bool,
@@ -119,7 +63,7 @@ pub struct FilePlan {
 
 impl FilePlan {
     pub fn is_empty(&self) -> bool {
-        self.atoms.is_empty() && self.xmp.is_empty()
+        self.edits.is_empty()
     }
 }
 
@@ -142,18 +86,15 @@ pub fn describe(conflict: &Conflict) -> String {
     )
 }
 
-pub fn keys(file: &FileTags, staged: &BTreeMap<String, Value>) -> tagform::Keys {
-    tagform::keys(&file.xmp, staged)
-}
-
 pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: bool) -> FilePlan {
-    let (atoms, xmp) = keys(file, staged);
+    let edits = tagform::WritePlan::new(&file.xmp, staged);
 
     if crate::tags::mkv::is_matroska(&file.path) {
-        let (why, refusal) = match crate::tags::mkv::route(file, &atoms, &xmp, want_faststart) {
-            Ok(layout) => (crate::tags::mkv::why(layout), None),
-            Err(e) => ("read only", Some(e.to_string())),
-        };
+        let (why, refusal) =
+            match crate::tags::mkv::route(file, edits.atoms(), edits.xmp(), want_faststart) {
+                Ok(layout) => (crate::tags::mkv::why(layout), None),
+                Err(e) => ("read only", Some(e.to_string())),
+            };
         return FilePlan {
             path: file.path.clone(),
             fingerprint: file.fingerprint.clone(),
@@ -162,8 +103,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
             } else {
                 Writer::Matroska
             },
-            atoms,
-            xmp,
+            edits,
             faststart: want_faststart,
             // An MP4 notion. Said to be the usual one so the confirmation
             // screen has nothing to remark on.
@@ -174,18 +114,13 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
     }
 
     let layout = mp4::layout(&file.path);
-    let edit = tagform::MovieEdit {
-        existing: &file.atoms,
-        atoms: &atoms,
-        has_xmp: !file.xmp.is_empty()
-            || file
-                .fingerprint
-                .as_ref()
-                .is_some_and(|s| s.has_xmp_packet()),
-        edits_xmp: !xmp.is_empty(),
-        move_index: want_faststart && !layout.is_faststart(),
-        can_update: |key| exiftool_name(key).is_some(),
-    };
+    let edit = edits.movie_edit(
+        &file.atoms,
+        file.fingerprint
+            .as_ref()
+            .is_some_and(|s| s.has_xmp_packet()),
+        want_faststart && !layout.is_faststart(),
+    );
     let preview = match &file.fingerprint {
         Some(source) => source.preview_movie(&file.path, &edit),
         // Synthetic rows in unit tests have no container to inspect.
@@ -202,8 +137,7 @@ pub fn build(file: &FileTags, staged: &BTreeMap<String, Value>, want_faststart: 
         path: file.path.clone(),
         fingerprint: file.fingerprint.clone(),
         writer,
-        atoms,
-        xmp,
+        edits,
         faststart: want_faststart,
         layout,
         why,
@@ -253,27 +187,6 @@ fn movie_writer(route: tagform::MovieRoute, has_xmp: bool) -> (Writer, &'static 
             },
         ),
     }
-}
-
-/// Muxer bookkeeping is cleared on every remux. With `-map_metadata 0` plus
-/// `use_metadata_tags`, ffmpeg promotes these to real readable tags that then
-/// accumulate on each rewrite (docs/CONTAINER.md §1.3).
-///
-/// `creation_time` is cleared too, though it is not junk: it is the `mvhd`
-/// capture time the Date field reads. Left in the dictionary, ffmpeg writes
-/// it into `mvhd` *and* promotes it to an mdta key, ffprobe then reports the
-/// pair as `X;X`, and the next remux fails to parse that and zeroes `mvhd` --
-/// so the date is lost on the second write instead of the first. Clearing it
-/// zeroes `mvhd` at once; the remux restores it from the source afterwards
-/// (Transaction::restore_movie_times). The native writer applies the same clear, where it
-/// only ever removes a promoted copy, since that writer never touches `mvhd`.
-pub fn junk_clears() -> Vec<(String, String)> {
-    JUNK_KEYS
-        .iter()
-        .copied()
-        .chain(std::iter::once("creation_time"))
-        .map(|k| (k.to_string(), String::new()))
-        .collect()
 }
 
 #[cfg(test)]
@@ -330,6 +243,48 @@ mod tests {
             .collect()
     }
 
+    // The historical provider names are a compatibility fixture only.
+    const EXIFTOOL_KEY_NAMES: &[(&str, &str)] = &[
+        ("title", "Title"),
+        ("actors", "Actors"),
+        ("artist", "Artist"),
+        ("rating", "RatingStars"),
+        ("quality", "QualityK"),
+        ("description", "Description"),
+        ("webpage_url", "WebpageUrl"),
+        ("source_url", "SourceUrl"),
+        ("purl", "Purl"),
+        ("comment", "Comment"),
+        ("original_url", "OriginalUrl"),
+        ("channel", "Channel"),
+        ("album_artist", "AlbumArtistK"),
+        ("album", "Album"),
+        ("keywords", "Keywords"),
+        ("category", "Category"),
+        ("genre", "Genre"),
+        ("variant", "Variant"),
+        // Kept: files tagged before the rename carry `type`, and an in-place
+        // update of one has to be able to name it (DESIGN §3.4).
+        ("type", "Type"),
+        ("media_type", "MediaTypeK"),
+        ("date", "DateK"),
+        ("synopsis", "SynopsisK"),
+        ("origin", "Origin"),
+        ("location", "Location"),
+        ("track", "TrackK"),
+        ("orientation", "OrientationK"),
+        ("date_added", "DateAdded"),
+    ];
+
+    use frontload::metadata::tagform::REWRITE_ONLY_KEYS;
+
+    fn exiftool_name(key: &str) -> Option<&'static str> {
+        EXIFTOOL_KEY_NAMES
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, n)| *n)
+    }
+
     /// The shipped config and the name table are two halves of one fact, in
     /// two files with no compiler between them. A disagreement does not fail
     /// here -- it fails at write time, on a real file, as
@@ -375,12 +330,15 @@ mod tests {
     }
 
     #[test]
-    fn every_schema_write_key_has_an_exiftool_name() {
+    fn frontload_preserves_the_legacy_in_place_key_set() {
+        for &(key, _) in EXIFTOOL_KEY_NAMES {
+            assert!(tagform::can_update_in_place(key), "{key}");
+        }
         for f in crate::model::schema::FIELDS {
             for k in f.mdta.iter().filter(|k| !REWRITE_ONLY_KEYS.contains(k)) {
                 assert!(
                     exiftool_name(k).is_some(),
-                    "{k} has no exiftool name, so it can never be written in place"
+                    "{k} missing from compatibility fixture"
                 );
             }
         }
@@ -391,7 +349,10 @@ mod tests {
         let f = file(&[("title", "old")], &[]);
         let p = build(&f, &staged(&[("title", Value::text("new"))]), false);
         assert_eq!(p.writer, Writer::InPlace);
-        assert_eq!(p.atoms, vec![("title".to_string(), "new".to_string())]);
+        assert_eq!(
+            p.edits.atoms(),
+            vec![("title".to_string(), "new".to_string())]
+        );
     }
 
     /// CONTAINER.md §3.2: exiftool writes a *new* key in a form ffprobe cannot
@@ -444,7 +405,7 @@ mod tests {
             ]),
             false,
         );
-        assert!(!p.xmp.is_empty());
+        assert!(!p.edits.xmp().is_empty());
         assert_eq!(p.writer, Writer::TwoPass);
     }
 
@@ -462,7 +423,7 @@ mod tests {
             false,
         );
         assert_eq!(
-            p.xmp,
+            p.edits.xmp(),
             vec![(
                 "XMP-iptcExt:PersonInImage".to_string(),
                 vec!["Bob".to_string()]
@@ -475,7 +436,7 @@ mod tests {
             &staged(&[("actors", Value::List(vec!["Bob".into()]))]),
             false,
         );
-        assert!(p2.xmp.is_empty());
+        assert!(p2.edits.xmp().is_empty());
     }
 
     /// The field was called `type` on disk until it was renamed to `variant`
@@ -498,7 +459,10 @@ mod tests {
     fn editing_variant_writes_the_new_key_only() {
         let f = file(&[("type", "Clip")], &[]);
         let p = build(&f, &staged(&[("variant", Value::text("Master"))]), false);
-        assert_eq!(p.atoms, vec![("variant".to_string(), "Master".to_string())]);
+        assert_eq!(
+            p.edits.atoms(),
+            vec![("variant".to_string(), "Master".to_string())]
+        );
         // A new key on this file, so it cannot go in place.
         assert_eq!(p.writer, Writer::Ffmpeg);
     }
@@ -517,7 +481,7 @@ mod tests {
             &[],
         );
         let p = build(&f, &staged(&[("url", Value::text("https://x/y"))]), false);
-        let keys: Vec<&str> = p.atoms.iter().map(|(k, _)| k.as_str()).collect();
+        let keys: Vec<&str> = p.edits.atoms().iter().map(|(k, _)| k.as_str()).collect();
         for expected in [
             "webpage_url",
             "source_url",
@@ -537,14 +501,14 @@ mod tests {
         let f = file(&[("title", "t")], &[]);
         let p = build(&f, &staged(&[("location", Value::text("Berlin"))]), false);
         assert_eq!(
-            p.xmp,
+            p.edits.xmp(),
             vec![(
                 "XMP-iptcExt:LocationCreatedCity".to_string(),
                 vec!["Berlin".to_string()]
             )]
         );
         assert!(
-            p.atoms.is_empty(),
+            p.edits.atoms().is_empty(),
             "a place name must never be written as an atom"
         );
     }
@@ -565,8 +529,8 @@ mod tests {
             )]),
             false,
         );
-        assert!(p.atoms.is_empty());
-        assert_eq!(p.xmp[0].0, "XMP-iptcExt:LocationCreatedCountryName");
+        assert!(p.edits.atoms().is_empty());
+        assert_eq!(p.edits.xmp()[0].0, "XMP-iptcExt:LocationCreatedCountryName");
     }
 
     #[test]
@@ -578,7 +542,7 @@ mod tests {
 
     #[test]
     fn junk_is_always_cleared_on_a_remux() {
-        let clears = junk_clears();
+        let clears = tagform::WritePlan::default().rewrite_atoms();
         assert!(clears
             .iter()
             .any(|(k, v)| k == "major_brand" && v.is_empty()));
@@ -597,7 +561,10 @@ mod tests {
             &staged(&[("custom:yt_dlp_id", Value::text("xyz"))]),
             false,
         );
-        assert_eq!(p.atoms, vec![("yt_dlp_id".to_string(), "xyz".to_string())]);
+        assert_eq!(
+            p.edits.atoms(),
+            vec![("yt_dlp_id".to_string(), "xyz".to_string())]
+        );
         // Not in the exiftool config, so it cannot go in place.
         assert_eq!(p.writer, Writer::Ffmpeg);
     }

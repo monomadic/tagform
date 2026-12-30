@@ -402,7 +402,11 @@ and uncommon or ambiguous values. Every movie write still gets an
 independent ffprobe check.
 
 If duplicate boxes or conflicting keys make the write destination ambiguous,
-the movie opens read only. If a journaled movie edit was interrupted,
+the movie opens read only. The preview also checks whether an in-place edit
+has a single writable text item. The confirmed plan records which XMP
+properties must survive alongside the requested changes and deletions.
+
+If a journaled movie edit was interrupted,
 run **`tagform recover FILE`** at the original path before reopening it.
 Recovery checks the file identity and changed bytes. It keeps a complete,
 valid edit or rolls back a partial one. It refuses unrelated or damaged

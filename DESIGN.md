@@ -310,9 +310,9 @@ The rename follows the schema's own read-wider-than-write rule (§4.2) rather
 than needing a migration: it **writes `variant` and reads `variant, type`**, so
 every file tagged before the change still displays, and an edit leaves the new
 key behind. Where a file somehow carries both, `variant` wins — it is first in
-the read list. `type` stays in `EXIFTOOL_KEY_NAMES` and in the shipped exiftool
-config, because an in-place update of an old file still has to be able to name
-it. yt-dlp's own variable is untouched and still `meta_type`; that config lives
+the read list. Frontload keeps `type` eligible for updates to old files.
+The shipped ExifTool config retains the same spelling. yt-dlp's own
+variable is untouched and still `meta_type`. That config lives
 in another repository, and §3.5 parses it either way.
 
 ⟨built, differs⟩ Intended as an *open* enum; built closed, like Kind (§5.7).
@@ -1392,9 +1392,11 @@ Frontload previews each edit against the file revision that supplied the
 form. A changed source, pending journal, read-only snapshot or failed
 survey stops the edit. Matroska always uses its own writer (§9.6).
 
-For MP4 and MOV, `tags/plan.rs` supplies the current layout and the keys
-eligible for in-place updates. Frontload selects the first applicable
-route.
+For MP4 and MOV, `tags/plan.rs` supplies the current layout and requested
+faststart setting. Frontload's `WritePlan` expands the requested changes,
+keeps the opening XMP values that should survive and supplies the keys
+eligible for in-place updates. The same plan travels through confirmation,
+the queue and verification. Frontload selects the first applicable route.
 
 | Condition | Writer |
 | --- | --- |
@@ -1405,9 +1407,10 @@ route.
 
 ExifTool cannot reliably add an `mdta` key (docs/CONTAINER.md §3.2) and
 rewrites ISO 6709 values. A remux destroys XMP (§2.2). The preview accounts
-for both limits before the user confirms. For all staged routes Tagform
-checks the final file with independent readers before Frontload verifies
-the packets and untouched metadata and publishes it.
+for both limits before the user confirms. Native rewrites and remuxes use
+the same cleanup list. Frontload checks the requested sets and clears,
+retained XMP and Tagform's independent ffprobe results before verifying
+packets and untouched records. A changed stage invalidates verification.
 
 ⟨designed⟩ **`--writer` and `--force` do not exist**, and their absence is not
 a gap. The choice is a correctness decision, and every flag that lets a user
@@ -1470,15 +1473,15 @@ Frontload holds the original file lock from the revision check through
 publication. It clones the movie into a private sibling directory, using a
 copy when cloning is unavailable. On that stage it edits the requested XMP
 and existing file-wide text items. A second read checks that the atom edit
-kept the resulting packet byte for byte. Tagform checks the final values
-and asks ffprobe to confirm the movie keys. Frontload checks untouched
+kept the resulting packet byte for byte. Frontload verifies the final values
+and checks the movie keys against Tagform's ffprobe results. It checks untouched
 records, media packets and file identity before updating the original inode.
 
 #### 9.3.1 Custom names
 
-The existing key list in `plan.rs` keeps the compatibility boundary for
-in-place edits. Frontload uses the stored key spelling and rejects ambiguous
-or qualified text items. A custom XMP property outside the native set goes
+Frontload checks the profile's write keys and legacy `type` and `location`
+names. It uses the stored key spelling and rejects ambiguous or qualified
+text items at preview and again on the stage. A custom XMP property outside the native set goes
 to ExifTool with the shipped config on the private stage.
 
 #### 9.3.2 Limits

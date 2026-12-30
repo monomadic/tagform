@@ -48,7 +48,7 @@ pub(super) fn write_it(
     let tags = probe::probe(path).expect("probing the fixture");
     let plan = plan::build(&tags, edits, faststart);
     let mut on = |_: write::Step| {};
-    let r = write::execute(&plan, &tags.xmp, &mut on).map_err(|e| e.to_string());
+    let r = write::execute(&plan, &mut on).map_err(|e| e.to_string());
     (plan.writer, r)
 }
 
@@ -128,7 +128,7 @@ fn matroska_previews_for_both_padding_choices() {
             [Append, Reseat],
         ),
     ] {
-        let (atoms, xmp) = plan::keys(&file, &changes);
+        let (atoms, xmp) = frontload::metadata::tagform::keys(&file.xmp, &changes);
         for (pad, layout) in [false, true].into_iter().zip(expected) {
             let route = mkv::route(&file, &atoms, &xmp, pad).unwrap();
             assert_eq!(route, layout, "pad={pad}, {changes:?}");
@@ -137,7 +137,7 @@ fn matroska_previews_for_both_padding_choices() {
     let unmapped = staged(&[("xmp:XMP-test:Private", "value")]);
     let refused = plan::build(&file, &unmapped, true);
     assert!(refused.refusal.as_deref().unwrap().contains("no mapping"));
-    assert!(write::execute(&refused, &file.xmp, &mut |_| {}).is_err());
+    assert!(write::execute(&refused, &mut |_| {}).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 
@@ -232,8 +232,8 @@ fn verification_failure_or_stage_tampering_never_touches_the_locked_movie() {
         let tx = source.begin_edit(&path).unwrap();
         let mut verified = false;
         let result = tx.movie_in_place(
-            &plan.atoms,
-            &plan.xmp,
+            plan.edits.atoms(),
+            plan.edits.xmp(),
             |_| panic!("unexpected provider"),
             |stage| {
                 assert_ne!(stage.metadata()?.ino(), id);
@@ -339,4 +339,48 @@ fn movie_publication_rechecks_track_dates_after_staging() {
     let error = tx.publish(&[], &[], true).unwrap_err();
     assert!(error.to_string().contains("timestamps"), "{error}");
     assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn confirmed_plan_checks_clears_and_retained_properties_together() {
+    let file = fixture(&workspace("confirmed-xmp"), "fields.mp4", "fields.mp4");
+    let mut tags = probe::probe(&file).unwrap();
+    let rows = staged(&[("xmp:XMP-dc:Title", "New"), ("xmp:XMP-dc:Subject", "")]);
+    let plan = plan::build(&tags, &rows, false);
+    assert_eq!(plan.writer, Writer::InPlace);
+    assert!(plan.edits.atoms().is_empty());
+    let before = std::fs::read(&file).unwrap();
+
+    // A later refresh of the form must not change the queue's expectations.
+    tags.xmp.clear();
+    for missing in [Some("XMP-dc:Subject"), Some("XMP-dc:Creator"), None] {
+        let tx = plan
+            .fingerprint
+            .as_ref()
+            .unwrap()
+            .begin_edit(&file)
+            .unwrap();
+        std::fs::copy(&file, tx.output()).unwrap();
+        let mut changes = plan.edits.xmp().to_vec();
+        match missing {
+            Some("XMP-dc:Subject") => changes.retain(|(tag, _)| tag != "XMP-dc:Subject"),
+            Some(tag) => changes.push((tag.into(), vec![])),
+            None => {}
+        }
+        tx.movie_xmp(&changes).unwrap();
+        let result = tx.verify_metadata(&plan.edits, None);
+        if let Some(tag) = missing {
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains(tag), "{error}");
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+        } else {
+            result.unwrap();
+            tx.publish(plan.edits.atoms(), plan.edits.xmp(), false)
+                .unwrap();
+        }
+    }
+    let after = probe::probe(&file).unwrap();
+    assert_eq!(after.xmp["XMP-dc:Title"], Value::text("New"));
+    assert_eq!(after.xmp["XMP-dc:Creator"], Value::text("Camera"));
+    assert!(!after.xmp.contains_key("XMP-dc:Subject"));
 }

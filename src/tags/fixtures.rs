@@ -181,7 +181,7 @@ fn a_file_changed_since_it_was_probed_is_refused() {
     let before = std::fs::read(&f).unwrap();
 
     let mut on = |_: write::Step| {};
-    let r = write::execute(&plan, &tags.xmp, &mut on);
+    let r = write::execute(&plan, &mut on);
     assert!(
         matches!(r, Err(write::WriteError::Changed)),
         "expected a refusal, got {r:?}"
@@ -196,7 +196,7 @@ fn a_file_changed_since_it_was_probed_is_refused() {
     // not about the file.
     let fresh = probe::probe(&f).unwrap();
     let plan = plan::build(&fresh, &staged(&[("title", "From the old plan")]), false);
-    write::execute(&plan, &fresh.xmp, &mut on).expect("a fresh plan writes");
+    write::execute(&plan, &mut on).expect("a fresh plan writes");
 }
 
 // ---------------------------------------------------------------------------
@@ -479,7 +479,7 @@ fn a_truncated_file_is_refused() {
         let plan = plan::build(&tags, &staged(&[("origin", "Camera")]), false);
         let mut on = |_: write::Step| {};
         assert!(
-            write::execute(&plan, &tags.xmp, &mut on).is_err(),
+            write::execute(&plan, &mut on).is_err(),
             "a truncated file must not write successfully"
         );
     }
@@ -1061,7 +1061,7 @@ fn a_journal_appearing_after_probe_blocks_previews_and_confirmed_writes() {
         assert!(probe::probe(&path).is_err());
         let next = plan::build(&file, &changes, false);
         assert!(next.refusal.as_deref().unwrap().contains("Recover"));
-        assert!(write::execute(&confirmed, &file.xmp, &mut |_| {}).is_err());
+        assert!(write::execute(&confirmed, &mut |_| {}).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert_eq!(std::fs::read(&journal).unwrap(), b"pending");
         std::fs::remove_file(journal).unwrap();
@@ -1106,12 +1106,12 @@ fn movie_preview_matches_the_compatibility_routes_without_writing() {
                 assert_eq!(p.writer, writer, "{path:?} {key} faststart={faststart}");
                 if key == "coordinates" {
                     assert_eq!(
-                        p.atoms,
+                        p.edits.atoms(),
                         [("com.apple.quicktime.location.ISO6709".into(), iso.into())]
                     );
                 }
                 if key == "title" && !file.xmp.is_empty() {
-                    assert_eq!(p.xmp, [("XMP-dc:Title".into(), vec!["New".into()])]);
+                    assert_eq!(p.edits.xmp(), [("XMP-dc:Title".into(), vec!["New".into()])]);
                 }
             }
         }
@@ -1132,7 +1132,7 @@ fn ambiguous_movie_tables_are_readable_but_not_writable() {
     for faststart in [false, true] {
         let p = plan::build(&file, &staged(&[("title", "New")]), faststart);
         assert_eq!(p.writer, Writer::Refused);
-        assert!(write::execute(&p, &file.xmp, &mut |_| {}).is_err());
+        assert!(write::execute(&p, &mut |_| {}).is_err());
     }
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
@@ -1151,7 +1151,7 @@ fn replacing_a_revision_during_verification_cancels_publication() {
         let tags = probe::probe(&path).unwrap();
         let plan = plan::build(&tags, &staged(&[("origin", "Camera")]), true);
         let mut swapped = false;
-        let result = write::execute(&plan, &tags.xmp, &mut |step| {
+        let result = write::execute(&plan, &mut |step| {
             if step.label == "replacing the original" {
                 let replacement = dir.join("replacement");
                 std::fs::write(&replacement, b"another writer").unwrap();
@@ -1171,14 +1171,13 @@ fn mixed_provider_failure_discards_the_atom_edit_and_retains_attributes() {
     let dir = workspace("mixed-failure");
     let path = tagged(&dir, "mixed.mp4");
     let tags = probe::probe(&path).unwrap();
-    let mut plan = plan::build(&tags, &staged(&[("origin", "Camera")]), false);
+    let edits = staged(&[("origin", "Camera"), ("xmp:XMP-invalid:UnknownTag", "no")]);
+    let plan = plan::build(&tags, &edits, false);
     assert_eq!(plan.writer, Writer::Native);
-    plan.xmp
-        .push(("XMP-invalid:UnknownTag".into(), vec!["no".into()]));
     let before = std::fs::read(&path).unwrap();
     let m = path.metadata().unwrap();
     let mut steps = vec![];
-    let err = write::execute(&plan, &tags.xmp, &mut |s| steps.push(s.label)).unwrap_err();
+    let err = write::execute(&plan, &mut |s| steps.push(s.label)).unwrap_err();
     assert!(
         steps.contains(&"writing XMP") && !steps.contains(&"replacing the original"),
         "{steps:?}: {err}"
@@ -1526,9 +1525,9 @@ fn repeated_remuxes_keep_the_camera_date_out_of_the_key_table() {
         let mut plan = plan::build(&before, &staged(&[("title", title)]), faststart);
         // The second edit would normally use the new native table. Exercise
         // the compatibility writer twice on this disposable, XMP-free input.
-        assert!(before.xmp.is_empty() && plan.xmp.is_empty());
+        assert!(before.xmp.is_empty() && plan.edits.xmp().is_empty());
         plan.writer = Writer::Ffmpeg;
-        write::execute(&plan, &before.xmp, &mut |_| {}).unwrap();
+        write::execute(&plan, &mut |_| {}).unwrap();
         assert_eq!(mp4::layout(&path).is_faststart(), faststart);
         assert_eq!(mp4::movie_times(&path).unwrap(), times);
         let stored = frontload::tags::read(&path).unwrap();

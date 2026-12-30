@@ -120,15 +120,15 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<i32> {
                 plan.writer.label(),
                 plan.why
             );
-            for (k, v) in &plan.atoms {
+            for (k, v) in plan.edits.atoms() {
                 println!("  {k} = {v}");
             }
-            for (k, v) in &plan.xmp {
+            for (k, v) in plan.edits.xmp() {
                 println!("  {k} = {}", v.join(", "));
             }
             continue;
         }
-        match write::execute(&plan, &target.xmp, &mut |_| {}) {
+        match write::execute(&plan, &mut |_| {}) {
             Ok(()) => {
                 let names: Vec<String> = edits.keys().map(|k| name(k)).collect();
                 println!("{shown}: {} · {}", names.join(", "), plan.writer.label());

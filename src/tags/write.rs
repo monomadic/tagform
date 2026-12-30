@@ -9,8 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::model::value::Value;
-use crate::tags::plan::{junk_clears, FilePlan, Writer};
+use crate::tags::plan::{FilePlan, Writer};
 use crate::tags::probe;
 use crate::tags::rename::NAME_MAX;
 use frontload::metadata::tagform::{MatroskaConversion, Transaction};
@@ -211,11 +210,7 @@ fn step(on: &mut dyn FnMut(Step), label: &'static str, frac: f64) {
 ///
 /// The opening XMP values are an independent check on the staged packet.
 /// Frontload restores the raw packet from the locked original after a remux.
-pub fn execute(
-    plan: &FilePlan,
-    xmp_snapshot: &BTreeMap<String, Value>,
-    on: OnStep<'_>,
-) -> Result<(), WriteError> {
+pub fn execute(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     if plan.is_empty() {
         return Ok(());
     }
@@ -237,10 +232,9 @@ pub fn execute(
         return Err(WriteError::Failed(anyhow!("{reason}")));
     }
     let result = match plan.writer {
-        Writer::InPlace => in_place(plan, xmp_snapshot, on),
-        Writer::Native => native_write(plan, xmp_snapshot, on),
-        Writer::Ffmpeg => remux(plan, None, on),
-        Writer::TwoPass => remux(plan, Some(xmp_snapshot), on),
+        Writer::InPlace => in_place(plan, on),
+        Writer::Native => native_write(plan, on),
+        Writer::Ffmpeg | Writer::TwoPass => remux(plan, on),
         Writer::Matroska => matroska(plan, on),
         Writer::Refused => Err(WriteError::Failed(anyhow!("no approved write route"))),
     };
@@ -374,10 +368,9 @@ pub fn to_matroska(
     verify_duration(src, &seated).map_err(WriteError::Failed)?;
     verify_kept(kept, &seated).map_err(WriteError::Failed)?;
     metadata.verify_layout(src, &seated).map_err(shared_error)?;
-    verify_atoms(&seated, &metadata.atoms).map_err(WriteError::Failed)?;
-    if !metadata.xmp.is_empty() {
-        verify_xmp(&seated, &metadata.xmp).map_err(WriteError::Failed)?;
-    }
+    metadata
+        .verify_metadata(&seated, Some(&probe::Readers))
+        .map_err(shared_error)?;
 
     step(on, "finishing", 0.97);
     if let Some(t) = mtime(src) {
@@ -454,7 +447,12 @@ fn matroska(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
 
     step(on, "writing tags", 0.10);
     if !tx
-        .matroska(source(plan)?, &plan.atoms, &plan.xmp, plan.faststart)
+        .matroska(
+            source(plan)?,
+            plan.edits.atoms(),
+            plan.edits.xmp(),
+            plan.faststart,
+        )
         .map_err(shared_error)?
     {
         return Ok(());
@@ -463,13 +461,11 @@ fn matroska(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     step(on, "verifying", REMUX_SHARE);
     verify_duration(path, tmp).map_err(WriteError::Failed)?;
     verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
-    verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
-    if !plan.xmp.is_empty() {
-        verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
-    }
+    tx.verify_metadata(&plan.edits, Some(&probe::Readers))
+        .map_err(shared_error)?;
 
     step(on, "replacing the original", 0.97);
-    tx.publish(&plan.atoms, &plan.xmp, false)
+    tx.publish(plan.edits.atoms(), plan.edits.xmp(), false)
         .map_err(shared_error)
 }
 
@@ -477,24 +473,16 @@ fn matroska(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
 // in place
 // ---------------------------------------------------------------------------
 
-fn in_place(
-    plan: &FilePlan,
-    snapshot: &BTreeMap<String, Value>,
-    on: OnStep<'_>,
-) -> Result<(), WriteError> {
+fn in_place(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     step(on, "preparing in-place edit", 0.0);
     let tx = source(plan)?.begin_edit(&plan.path).map_err(shared_error)?;
     tx.movie_in_place(
-        &plan.atoms,
-        &plan.xmp,
-        |path| custom_xmp(path, &plan.xmp),
+        plan.edits.atoms(),
+        plan.edits.xmp(),
+        |path| custom_xmp(path, plan.edits.xmp()),
         |path| {
             step(on, "verifying", 0.65);
-            verify_atoms(path, &plan.atoms)?;
-            if !plan.xmp.is_empty() {
-                verify_xmp(path, &plan.xmp)?;
-                verify_xmp(path, &merge_xmp(snapshot, &plan.xmp))?;
-            }
+            plan.edits.verify(path, Some(&probe::Readers))?;
             step(on, "writing tags in place", 0.90);
             Ok(())
         },
@@ -545,11 +533,7 @@ fn custom_xmp(path: &Path, changes: &[(String, Vec<String>)]) -> Result<(), fron
 
 /// Frontload edits only requested properties. Verify the rest against the
 /// opening snapshot after the last provider has finished (DESIGN §9.5).
-fn native_write(
-    plan: &FilePlan,
-    snapshot: &BTreeMap<String, Value>,
-    on: OnStep<'_>,
-) -> Result<(), WriteError> {
+fn native_write(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     step(on, "preparing", 0.0);
     let path = &plan.path;
     let tx = begin(plan)?;
@@ -559,22 +543,21 @@ fn native_write(
     // Junk keys are cleared here as they are on a remux: this writer does not
     // create them, but a file that has been through ffmpeg carries them
     // already (docs/CONTAINER.md §1.3).
-    let mut writes = junk_clears();
-    writes.extend(plan.atoms.iter().cloned());
+    let writes = plan.edits.rewrite_atoms();
 
     step(on, "rewriting the container", 0.10);
     tx.movie(&writes, plan.faststart).map_err(shared_error)?;
 
-    if !plan.xmp.is_empty() {
+    if !plan.edits.xmp().is_empty() {
         step(on, "writing XMP", 0.90);
-        stage_xmp(&tx, &plan.xmp)?;
-        verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
+        stage_xmp(&tx, plan.edits.xmp())?;
     }
 
     step(on, "verifying", 0.94);
     verify_duration(path, tmp).map_err(WriteError::Failed)?;
     verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
-    verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
+    tx.verify_metadata(&plan.edits, Some(&probe::Readers))
+        .map_err(shared_error)?;
     if plan.faststart {
         let l = mp4::layout(tmp);
         if !l.is_faststart() {
@@ -584,22 +567,16 @@ fn native_write(
         }
     }
 
-    if !plan.xmp.is_empty() {
-        verify_xmp(tmp, &merge_xmp(snapshot, &plan.xmp)).map_err(WriteError::Failed)?;
-    }
     step(on, "replacing the original", 0.97);
-    tx.publish(&writes, &plan.xmp, false).map_err(shared_error)
+    tx.publish(&writes, plan.edits.xmp(), false)
+        .map_err(shared_error)
 }
 
 // ---------------------------------------------------------------------------
 // remux
 // ---------------------------------------------------------------------------
 
-fn remux(
-    plan: &FilePlan,
-    restore: Option<&BTreeMap<String, Value>>,
-    on: OnStep<'_>,
-) -> Result<(), WriteError> {
+fn remux(plan: &FilePlan, on: OnStep<'_>) -> Result<(), WriteError> {
     step(on, "preparing", 0.0);
     let path = &plan.path;
     let tx = begin(plan)?;
@@ -634,7 +611,8 @@ fn remux(
     };
     args.push("-movflags".into());
     args.push(flags.into());
-    for (k, v) in junk_clears().iter().chain(plan.atoms.iter()) {
+    let writes = plan.edits.rewrite_atoms();
+    for (k, v) in &writes {
         args.push("-metadata".into());
         args.push(format!("{k}={v}"));
     }
@@ -654,7 +632,7 @@ fn remux(
     })
     .map_err(WriteError::Failed)?;
 
-    // ffmpeg was told to forget `creation_time` (plan::junk_clears), which
+    // ffmpeg was told to forget `creation_time`, which
     // zeroes the capture time in every header. Put the source's back before
     // the result is judged, so the original is only ever replaced by a file
     // that still knows when it was shot.
@@ -663,16 +641,16 @@ fn remux(
     // The remux has destroyed whatever XMP the source carried; put it back
     // before the swap, so the original is only replaced by a file that is
     // strictly no poorer than it was.
-    if let Some(snapshot) = restore {
+    if plan.writer == Writer::TwoPass {
         step(on, "restoring XMP", 0.90);
-        stage_xmp(&tx, &plan.xmp)?;
-        verify_xmp(tmp, &merge_xmp(snapshot, &plan.xmp)).map_err(WriteError::Failed)?;
+        stage_xmp(&tx, plan.edits.xmp())?;
     }
 
     step(on, "verifying", 0.94);
     verify_duration(path, tmp).map_err(WriteError::Failed)?;
     verify_streams(&shapes, tmp).map_err(WriteError::Failed)?;
-    verify_atoms(tmp, &plan.atoms).map_err(WriteError::Failed)?;
+    tx.verify_metadata(&plan.edits, Some(&probe::Readers))
+        .map_err(shared_error)?;
     if plan.faststart {
         let l = mp4::layout(tmp);
         if !l.is_faststart() {
@@ -682,13 +660,9 @@ fn remux(
         }
     }
 
-    if !plan.xmp.is_empty() {
-        verify_xmp(tmp, &plan.xmp).map_err(WriteError::Failed)?;
-    }
     step(on, "replacing the original", 0.97);
-    let mut writes = junk_clears();
-    writes.extend(plan.atoms.iter().cloned());
-    tx.publish(&writes, &plan.xmp, true).map_err(shared_error)
+    tx.publish(&writes, plan.edits.xmp(), true)
+        .map_err(shared_error)
 }
 
 /// The muxer named outright, because letting ffmpeg infer one from the
@@ -778,31 +752,6 @@ fn crop(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
-/// The staged edits win over the snapshot; everything else is restored as it was.
-fn merge_xmp(
-    snapshot: &BTreeMap<String, Value>,
-    changed: &[(String, Vec<String>)],
-) -> Vec<(String, Vec<String>)> {
-    let mut out: Vec<(String, Vec<String>)> = snapshot
-        .iter()
-        .map(|(tag, v)| {
-            let values = match v {
-                Value::Text(s) => vec![s.clone()],
-                Value::List(l) => l.clone(),
-            };
-            (tag.clone(), values)
-        })
-        .collect();
-    for (tag, values) in changed {
-        match out.iter_mut().find(|(t, _)| t == tag) {
-            Some(slot) => slot.1 = values.clone(),
-            None => out.push((tag.clone(), values.clone())),
-        }
-    }
-    out.retain(|(_, v)| !v.is_empty());
-    out
-}
-
 /// Removes the temp unless the caller forgets it, so an error path never
 /// leaves a half-written sibling behind.
 struct TempGuard(PathBuf);
@@ -815,79 +764,6 @@ impl Drop for TempGuard {
 // ---------------------------------------------------------------------------
 // verification
 // ---------------------------------------------------------------------------
-
-/// Keep an independent check of written tags even when the application
-/// can now read them without ffprobe.
-fn verify_with_ffprobe(path: &Path, wanted: &[(String, String)]) -> Result<()> {
-    let got = probe::probe_atoms(path).context("reading the result with ffprobe")?;
-    for (key, value) in wanted {
-        let actual = got.get(&key.to_ascii_lowercase()).map(|v| match v {
-            Value::Text(s) => s.clone(),
-            Value::List(l) => l.join(", "),
-        });
-        let agrees = match value.is_empty() {
-            true => actual.as_deref().is_none_or(str::is_empty),
-            false => actual.as_deref() == Some(value.as_str()),
-        };
-        if !agrees {
-            bail!("ffprobe reads {key} as {actual:?}, not {value:?}");
-        }
-    }
-    Ok(())
-}
-
-/// Read the result back and confirm it says what was asked for. This is what
-/// catches a key the writer silently dropped, and it is what turns the mapping
-/// table from an assumption into something checked on every single run.
-fn verify_atoms(path: &Path, wanted: &[(String, String)]) -> Result<()> {
-    let got = probe::probe(path).context("re-probing after write")?;
-    if let Some(reason) = got.read_only() {
-        bail!("incomplete metadata after write: {reason}");
-    }
-    for (key, value) in wanted {
-        // ffprobe's names are lower-cased on read; a reverse-DNS key such as
-        // `com.apple.quicktime.location.ISO6709` is written in its own case.
-        let actual = got.atoms.get(&key.to_ascii_lowercase()).map(|v| match v {
-            Value::Text(s) => s.clone(),
-            Value::List(l) => l.join(", "),
-        });
-        if value.is_empty() {
-            if actual.as_deref().is_some_and(|a| !a.is_empty()) {
-                bail!(
-                    "{key} should have been removed but still reads {:?}",
-                    actual.unwrap()
-                );
-            }
-        } else if actual.as_deref() != Some(value.as_str()) {
-            bail!("{key} did not round-trip: wrote {value:?}, read back {actual:?}");
-        }
-    }
-    verify_with_ffprobe(path, wanted)
-}
-
-fn verify_xmp(path: &Path, wanted: &[(String, Vec<String>)]) -> Result<()> {
-    let got = probe::probe(path).context("re-probing XMP after write")?;
-    for (tag, values) in wanted {
-        let actual = got.xmp.get(tag);
-        // Nothing wanted is a deletion, and it has landed when the tag is
-        // gone -- the same reading `verify_atoms` gives an empty value.
-        if values.iter().all(|v| v.is_empty()) {
-            if actual.is_some_and(|a| !a.is_empty()) {
-                bail!("XMP {tag} should have been removed but still reads {actual:?}");
-            }
-            continue;
-        }
-        let ok = match actual {
-            Some(Value::List(l)) => l == values,
-            Some(Value::Text(s)) => values.len() == 1 && &values[0] == s,
-            None => false,
-        };
-        if !ok {
-            bail!("XMP {tag} did not survive: wanted {values:?}, read back {actual:?}");
-        }
-    }
-    Ok(())
-}
 
 /// The result must carry the same streams as the source. This is what catches
 /// a track silently gained or dropped -- the duplicate-chapter-track bug lived

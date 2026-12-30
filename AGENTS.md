@@ -150,10 +150,10 @@ debugging. Changing code that violates one is a regression, not a refactor.
 5. **Read is deliberately wider than write.** A URL may arrive as `comment`,
    `purl`, `source_url`, `webpage_url` or `original_url`; write emits only the
    canonical set. That asymmetry is what makes `tagform` idempotent — keep it.
-6. **`assets/tagform.exiftool.cfg` is a required runtime asset.** Without it
-   exiftool refuses to write the custom `Keys:` tags. A key missing from
-   `EXIFTOOL_KEY_NAMES` in `plan.rs` cannot be updated in place and forces a
-   container rewrite.
+6. **Keep `assets/tagform.exiftool.cfg` for custom ExifTool writes.**
+   Frontload's `metadata::tagform::WritePlan` owns in-place eligibility,
+   rewrite cleanup and logical verification. The old ExifTool name table
+   in `plan.rs` is a test fixture for compatibility.
 7. **Colours are guarded by a test.** `theme.rs` fails below 3:1 WCAG contrast
    and requires custom-key labels to differ in *hue*, not brightness. Both
    guards exist because both mistakes were already made.

@@ -66,7 +66,7 @@ impl FileTags {
     }
 }
 
-struct Readers;
+pub(super) struct Readers;
 
 impl tagform::Provider for Readers {
     fn xmp(&self, path: &Path) -> Result<Values, frontload::Cause> {

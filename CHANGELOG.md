@@ -33,6 +33,7 @@ in `AGENTS.md`.
 
 ### Fixed
 
+- The write preview now flags ambiguous or qualified movie tags that would fail during an in-place update.
 - MP4 and MOV remuxes now restore both movie dates to every track and stop before replacement if any header cannot store them exactly.
 - The write preview detects fragments after the first media box and reports an incomplete movie layout as unknown.
 - `clone --only=actors` updates an existing XMP cast while preserving a separate Artist. Cloning a cast also leaves a target-only Artist intact.

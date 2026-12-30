@@ -5,7 +5,7 @@
 Follow the [migration plan](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md)
 and [Frontload checklist](https://github.com/monomadic/frontload/blob/main/TASKS.md#tagform-metadata-migration).
 The [M10–M15 roadmap](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#roadmap-for-m10-through-m15)
-lists priorities and acceptance checks. M11–M14 are planned. M15 shipped
+lists priorities and acceptance checks. M12–M14 are planned. M15 shipped
 independently with the [tested revision pair](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m15-results).
 
 - [x] **M1.** [Baseline and replay](tests/metadata/README.md) with Frontload `71c82a6`. Capture all 25 schema entries, single and mixed JSON, clone dry
@@ -51,9 +51,10 @@ independently with the [tested revision pair](https://github.com/monomadic/front
   header times on staged remuxes. Removed the local atom parser. Checked
   both faststart settings, repeated remuxes and rejection of a changed
   track date before publication. [Results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m10-results).
-- [ ] **M11.** Delegate write eligibility, cleanup, XMP merging and logical
-  verification from [plan.rs](src/tags/plan.rs) and [write.rs](src/tags/write.rs).
-  Check that the preview, refusals and verified results agree.
+- [x] **M11.** Frontload `dc9ac4b` supplies one write plan for preview,
+  queued edits and verification. Checked ambiguous keys, rewrite cleanup,
+  explicit clears and retained XMP properties.
+  [Results](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m11-results).
 - [ ] **M12.** Replace ffprobe calls in [probe.rs](src/tags/probe.rs) and
   [write.rs](src/tags/write.rs) with native metadata, stream, duration and
   timecode reads. Compare reports and verification with ffprobe absent.
