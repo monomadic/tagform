@@ -2056,22 +2056,17 @@ upgrade; the findings are version-specific.
 real files. Both scripts mutate real media, which is why neither runs from
 `cargo test`.
 
-**Fixtures** — `tags/fixtures.rs`, ⟨built, differs⟩ and run by plain
-`cargo test`. Eleven tests over containers ffmpeg generates at test time, about
-16 KB each:
+**Fixtures** — `tags/fixtures.rs` runs under plain `cargo test`. It copies
+[pre-generated media](tests/fixtures/README.md) into per-test directories
+so all environments start with the same container bytes. Rename and sibling
+tests use the same helper. The CLI replay copies its own inputs, including
+a matching set of complete, damaged and salvaged Matroska files.
 
-```bash
-ffmpeg -f lavfi -i testsrc=d=1:s=160x120 -f lavfi -i sine=d=1 -c:v libx264 -c:a aac ...
-```
-
-**How it differs from the sketch below: there is no `tests/fixtures/`
-directory and nothing is checked in.** A generated fixture is built into a
-per-test temp directory and thrown away, which costs about 0.7 s for the whole
-suite and removes the two problems a committed fixture has — a binary in git,
-and a fixture that silently stops matching the ffmpeg actually installed. The
-suite lives inside the crate rather than in `tests/` because `tagform` is a
-binary with no library target, and an integration test cannot reach `plan` or
-`write`.
+FFmpeg runs during actual remux and conversion. ExifTool reads and edits
+movie properties and ffprobe independently checks the results. Generating
+the containers and seeding XMP are separate, opt-in maintenance steps.
+The suite lives inside the crate because `tagform` is a binary with no
+library target and an integration test cannot reach `plan` or `write`.
 
 In the order §14 first put them, by what they would have caught:
 
@@ -2174,12 +2169,9 @@ now the most valuable:
 3. **Seeding** (7) — fetch is built, as a key rather than a flag (§5.5);
    completion is not. Both are additive: nothing about the existing form
    changes.
-4. **A fixture suite** (§14) — ✅ **built**, and it was the cheapest risk
-   reduction in the project: eleven tests over containers generated at test
-   time, guarding XMP survival, the round-trip, the failure paths and the
-   native writer's decline. What is left of it needs media a generator cannot
-   make — `mebx`, `gpmd`, >4 GiB — which is what still gates removing the old
-   writers (§9.5).
+4. **A fixture suite** (§14) — ✅ **built**. Tests use checked-in samples
+   for XMP survival, round trips, refusal paths and synthetic timed metadata.
+   Real camera layouts and large files still need separate coverage (§9.5).
 
 Milestone 8's contents have thinned. Headless `--apply` is real work with a
 real customer (§10). The remaining §3.2 fields, the config file and

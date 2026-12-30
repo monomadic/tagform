@@ -67,8 +67,8 @@ the executable.
 
 Optional: `yt-dlp` backs the `i u` import, and `rename-video` backs the `r`
 rename. Nothing else needs them. With MKVToolNix installed, `cargo test` also
-runs against files from `mkvmerge` and `mkvpropedit`; the tool itself never
-calls them.
+checks the output with `mkvmerge` and exercises edits by `mkvpropedit`.
+Tagform itself never calls them.
 
 ## Quick start
 
@@ -469,14 +469,15 @@ and `convert` commands.
 ## Development
 
 ```bash
-cargo test --locked               # unit tests, plus a write-path suite on generated containers
+cargo test --locked               # unit tests and write-path checks on disposable copies
 cargo run -- FILE...              # the form
 cargo run -- --print-json FILE... # the model as JSON — the fastest way to inspect a file
 ```
 
-`cargo test` needs `ffmpeg` and `exiftool` on `PATH`; it generates its own
-fixtures in a temp directory. The [metadata replay](tests/metadata/README.md)
-uses a separate Frontload checkout to generate its comparison files.
+The Rust suite and [metadata replay](tests/metadata/README.md) use
+[pre-generated media](tests/fixtures/README.md) from this checkout.
+Keep `ffmpeg`, `ffprobe` and `exiftool` on `PATH` for the actual remux,
+conversion, XMP and independent verification tests.
 The screenshots above are regenerated with
 [docs/screenshots/capture.sh](docs/screenshots/capture.sh), which drives the
 binary through a pseudo-terminal.

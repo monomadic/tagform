@@ -1,15 +1,15 @@
 # Metadata migration baseline
 
 These are captured CLI results from Tagform `9f32f9c` with fastmkv `8998661`.
-[Frontload's fixture test](https://github.com/monomadic/frontload/blob/71c82a6/crates/frontload/tests/tagform.rs)
-makes the four inputs in a fresh temporary directory. See the
-[M1 findings](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m1-results)
+The replay copies [stored inputs](../fixtures/README.md) to a fresh
+directory. See the [M1 findings](https://github.com/monomadic/frontload/blob/main/TAGFORM-MIGRATION.md#m1-results)
 for the tag conflicts, salvage case and tool versions.
 
-The build and Rust suite need only the Tagform checkout. For this replay
-also check out Frontload at the revision pinned in `Cargo.toml` beside
-Tagform and put FFmpeg, ffprobe and ExifTool on PATH.
-Use `--frontload DIR` for another checkout or `--binary PATH` for another build.
+Run from the Tagform checkout with FFmpeg, ffprobe and ExifTool on PATH.
+Use `--binary PATH` for another build. Optional `--frontload DIR` runs
+[Frontload's fixture test](https://github.com/monomadic/frontload/blob/6f67148/crates/frontload/tests/tagform.rs)
+to regenerate the M1 inputs for this run only. The transfer and queue
+inputs still come from this checkout.
 
 ```sh
 cargo build --locked
@@ -17,7 +17,7 @@ python3 tests/metadata/check.py
 ```
 
 For an offscreen replay, install pyte in a disposable environment and have
-`rsvg-convert` on PATH. Supply a **new** directory. The generated files,
+`rsvg-convert` on PATH. Supply a **new** directory. The working copies,
 terminal grids, SVGs, PNGs and actual JSON remain there for inspection.
 
 ```sh
@@ -70,7 +70,7 @@ It checks the in-place inode and extended attributes on macOS. The synthetic
 MOV uses an opaque timed track with a `mebx` sample entry and a vendor UUID.
 The low-space test injects the available capacity at the preflight check.
 
-The M6 replay generates a separate MP4, MOV and MKV batch under
+The M6 replay copies a separate MP4, MOV and MKV batch under
 `transfers/`. It checks selective and complete clones, an existing XMP cast,
 target-only values, custom atoms and XMP, device exclusions and unchanged
 inodes on repeat. A private `df` stub simulates a full volume only for the

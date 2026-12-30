@@ -1,4 +1,4 @@
-# The generated container fixtures use FFmpeg and ExifTool.
+# Test real remuxes, conversions, XMP and independent reads on stored fixtures.
 name: ci
 
 on:

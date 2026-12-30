@@ -6,8 +6,8 @@ this file.
 `tagform` is a Rust TUI for MP4/MOV and Matroska. Cargo fetches the pinned
 Frontload revision, including both container writers. The storage profile
 lives in `frontload::metadata::tagform`. Tagform supplies the form, CLI,
-ExifTool and FFmpeg commands. Only the optional comparison replay in
-`tests/metadata/README.md` needs a separate Frontload checkout.
+ExifTool and FFmpeg commands. Only optional fixture regeneration
+needs a separate Frontload checkout (see `tests/fixtures/README.md`).
 
 ## Read this before reading anything else
 
@@ -82,8 +82,8 @@ src/tags/
   atoms.rs          atom-chain parse, faststart/Layout detection
   plan.rs           what to write and which backend writes it.
   mkv.rs            EBML detection and Matroska placement messages
-  fixtures.rs       test-only: the write-path suite, on containers ffmpeg
-                    generates at test time (§14). Needs ffmpeg + exiftool.
+  fixtures.rs       test-only: copies checked-in media for write-path, rename
+                    and sibling-loading tests (§14).
   write.rs          executes a plan. The remux, the verify, the rename.
 src/ui/
   app.rs            event loop, modal state, focus ring, undo/redo, the
@@ -110,10 +110,9 @@ cargo run -- --print-schema       # the field schema as JSON — what we write v
 cargo build --release
 ```
 
-`cargo test` includes the fixture suite in `tags/fixtures.rs`: it shells out to
-ffmpeg to generate ~16 KB containers in a temp directory, exercises the write
-path against them, and throws them away. It needs `ffmpeg` and `exiftool` on
-PATH, and adds under a second.
+`cargo test` uses temporary copies of synthetic files under
+`tests/fixtures/media/`. The real remux, conversion, XMP and verification
+paths still need `ffmpeg`, `ffprobe` and `exiftool` on PATH.
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, strict clippy and
 `cargo test` on every push and PR; keep all three green locally before

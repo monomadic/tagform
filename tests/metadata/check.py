@@ -1,9 +1,10 @@
-"""Compare Tagform with the recorded M1 CLI contract on Frontload's generated files."""
+"""Compare Tagform with the recorded M1 CLI contract on stored copies of the shared fixtures."""
 
 import argparse
 import difflib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+FIXTURES = ROOT / "tests/fixtures/replay"
 
 
 def run(directory, *args, code=0, env=None):
@@ -39,11 +41,10 @@ def screenshots(binary, work):
     # Work only on generated copies. The success case proves the new name
     # came from the committed merge. The stale case changes one revision
     # between the confirmation screen and Enter.
-    for src, title, dst in [("ocean.mp4", "Sea", "queued.mp4"), ("segment.mkv", "Bay", "queued.mkv")]:
-        flags = ["-movflags", "use_metadata_tags"] if dst.endswith(".mp4") else []
-        run(work, "ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0", "-c", "copy",
-            "-metadata", "category=Adult", "-metadata", "title=" + title, *flags, "--", dst)
-        (work / ("stale" + Path(src).suffix)).write_bytes((work / src).read_bytes())
+    for src in pair:
+        suffix = Path(src).suffix
+        shutil.copyfile(FIXTURES / ("queued" + suffix), work / ("queued" + suffix))
+        shutil.copyfile(work / src, work / ("stale" + suffix))
     for name, files, keys, expected in [
         ("form", ["ocean.mp4"], [], "XMP title"),
         ("partial", ["damaged.mkv"], [], "Read only · damaged.mkv"),
@@ -90,21 +91,14 @@ def transfers(binary, root):
     def tags(path):
         return {k.lower(): v for k, v in probe(path)["format"]["tags"].items()}
 
-    def fixture(path, *settings):
-        flags = [] if path.endswith(".mkv") else ["-movflags", "use_metadata_tags"]
-        run(work, "ffmpeg", "-v", "error", "-nostdin", "-i", "../ocean.mp4", "-map_metadata", "-1",
-            "-c", "copy", *flags, *(arg for item in settings for arg in ("-metadata", item)), "--", path)
-
     def snapshot(paths):
         return {name: ((work / name).stat().st_ino, (work / name).read_bytes()) for name in paths}
 
     src = "source.mp4"
-    fixture(src, "actors=Ada, Bea", "artist=Composer", "project=blue", "com.example.device=source")
     targets = ["target.mp4", "target.mov", "target.mkv"]
-    for path in targets:
-        fixture(path, "artist=Local", "origin=Keep", "actors=Old", "com.example.device=local")
-    run(work, "exiftool", "-overwrite_original", "-XMP-iptcExt:PersonInImage=Old", "--", targets[0])
     batch = [src, *targets]
+    for name in batch:
+        shutil.copyfile(FIXTURES / name, work / name)
     before = snapshot(batch)
     selection = ["--only=People,custom:PROJECT,Genre", *batch]
     preview = cli("clone", "--dry-run", *selection)
@@ -136,7 +130,7 @@ def transfers(binary, root):
 
     # Namespace-qualified XMP values belong to the movie provider. An MKV
     # with no equivalent mapping must refuse the same request unchanged.
-    run(work, "exiftool", "-overwrite_original", "-XMP-dc:Rights=Archive", "--", src)
+    shutil.copyfile(FIXTURES / "rights.mp4", work / src)
     custom = ["clone", "--only=xmp:XMP-dc:Rights", src]
     cli(*custom, targets[0])
     if run(work, "exiftool", "-s3", "-XMP-dc:Rights", "--", targets[0]).strip() != "Archive":
@@ -154,7 +148,7 @@ def transfers(binary, root):
     df.write_text("#!/bin/sh\nprintf 'fixture 1 1 0 100%% .\\n'\n")
     df.chmod(0o700)
     low = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ["PATH"])
-    fixture("full.mkv", "title=Keep")
+    shutil.copyfile(FIXTURES / "full.mkv", work / "full.mkv")
     saved = snapshot(["full.mkv", src])
     for args, code in [(("clone", "--only=actors", src, "full.mkv"), 3),
                        (("clone", "--only=actors", src, "missing.mp4", "full.mkv"), 1),
@@ -166,16 +160,8 @@ def transfers(binary, root):
 
     # A chapter text track is represented by Matroska chapters. The subtitle
     # and timecode are independent losses requiring consent.
-    (work / "chapters.txt").write_text(
-        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=First\n"
-        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=500\nEND=1000\ntitle=Last\n")
-    (work / "caption.srt").write_text("1\n00:00:00,000 --> 00:00:00,500\nCaption\n")
     movie, dest = "chapters.mov", "chapters.mkv"
-    run(work, "ffmpeg", "-v", "error", "-nostdin", "-i", src, "-i", "caption.srt", "-i", "chapters.txt",
-        "-map", "0:v", "-map", "1:s", "-map_chapters", "2", "-c:v", "copy", "-c:s", "mov_text",
-        "-movflags", "use_metadata_tags", "-timecode", "01:00:00:00", "-metadata", "title=Old", "--", movie)
-    run(work, "exiftool", "-overwrite_original", "-XMP-dc:Title=Authored", "-XMP-dc:Rights=Reserved",
-        "-XMP-iptcExt:LocationCreatedCity=Lisbon", "--", movie)
+    shutil.copyfile(FIXTURES / movie, work / movie)
     original = snapshot([movie])
     refusal = cli("convert", movie, code=1)
     dry = cli("convert", "--dry-run", "--lossy", movie)
@@ -302,14 +288,17 @@ def check(binary, work, capture):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--frontload", type=Path, default=ROOT.parent / "frontload")
+    parser.add_argument("--frontload", type=Path, help="regenerate the M1 inputs from this checkout")
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/tagform")
     parser.add_argument("--capture", type=Path, help="new directory for fixtures, CLI results and offscreen PNGs")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         work = (args.capture or Path(tmp) / "fixtures").absolute()
-        run(args.frontload, "cargo", "test", "--locked", "-p", "frontload", "--test", "tagform",
-            env=dict(os.environ, TAGFORM_M1_DIR=str(work)))
+        if args.frontload:
+            run(args.frontload, "cargo", "test", "--locked", "-p", "frontload", "--test", "tagform",
+                env=dict(os.environ, TAGFORM_M1_DIR=str(work)))
+        else:
+            shutil.copytree(FIXTURES / "m1", work, copy_function=shutil.copyfile)
         check(args.binary.resolve(strict=True), work, bool(args.capture))
 
 

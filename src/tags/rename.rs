@@ -418,6 +418,7 @@ fn entry_exists(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tags::fixtures::fixture;
 
     #[test]
     fn a_bare_filename_is_checked_in_the_current_directory() {
@@ -479,41 +480,13 @@ mod tests {
     }
 
     /// A Matroska file is named here, from its own tags, and moved without
-    /// `rename-video` -- which would refuse it. Needs ffmpeg.
+    /// `rename-video` -- which would refuse it.
     #[test]
     fn a_matroska_file_is_named_from_its_tags_and_moved() {
         let dir = std::env::temp_dir().join("tagform-rename-mkv");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("dl.mkv");
-        let ok = Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=320x180:rate=25:duration=1",
-            ])
-            .args([
-                "-metadata",
-                "title=Some Title",
-                "-metadata",
-                "category=Adult",
-            ])
-            .args([
-                "-metadata",
-                "actors=Alice, Bob",
-                "-metadata",
-                "channel=Studio",
-            ])
-            .args(["-metadata", "keywords=one,two", "-metadata", "rating=4"])
-            .arg(&file)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        assert!(ok, "ffmpeg could not make the fixture");
-
+        let file = fixture(&dir, "rename.mkv", "dl.mkv");
         let want = dir
             .join("Alice, Bob (Studio) - Some Title #one #two ★★★★☆ [480p 25fps h264 1sec H].mkv");
         assert_eq!(target(&file).unwrap(), want);
@@ -540,74 +513,33 @@ mod tests {
 
     /// MP4 names are the ones `rename-video` composed: the strings below are
     /// its `--print-target` on files built the same way (the footage one at
-    /// 25 fps rather than 30). Needs ffmpeg.
+    /// 25 fps rather than 30).
     #[test]
     fn an_mp4_is_named_as_rename_video_names_it() {
         let dir = std::env::temp_dir().join("tagform-rename-mp4");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let make = |name: &str, size: &str, secs: &str, tags: &[(&str, &str)]| {
-            let file = dir.join(name);
-            let mut c = Command::new("ffmpeg");
-            c.args(["-v", "error", "-f", "lavfi", "-i"])
-                .arg(format!("testsrc=size={size}:rate=25:duration={secs}"))
-                .args(["-c:v", "libx264", "-movflags", "use_metadata_tags"]);
-            for (k, v) in tags {
-                c.args(["-metadata", &format!("{k}={v}")]);
-            }
-            assert!(c.arg(&file).status().unwrap().success());
-            file
-        };
-
-        let a = make(
-            "a.mp4",
-            "320x180",
-            "1",
-            &[
-                ("title", "Some Title"),
-                ("category", "Adult"),
-                ("actors", "Alice, Bob"),
-                ("channel", "Studio"),
-                ("keywords", "one,two"),
-                ("rating", "4"),
-                ("orientation", "Gay"),
-            ],
-        );
+        let a = fixture(&dir, "rename.mp4", "a.mp4");
         assert_eq!(
             target(&a).unwrap(),
             dir.join("Alice, Bob (Studio) - Some Title #one #two @G ★★★★☆ [480p 25fps h264 1sec 0mbps H].mp4")
         );
 
-        let f = make(
-            "f.mp4",
-            "1080x1920",
-            "70",
-            &[
-                ("category", "Footage"),
-                ("title", "Beach"),
-                ("actors", "Sam"),
-                ("date", "2025-02-02T12:23:44Z"),
-            ],
-        );
+        let f = fixture(&dir, "portrait.mp4", "f.mp4");
         assert_eq!(
             target(&f).unwrap(),
             dir.join("2025-02-02--12-23-44 Sam - Beach [1080p 25fps 1min 0mbps h264 V].mp4")
         );
 
         // An upper-case extension comes out lower-case.
-        let shouty = make(
-            "SHOUTY.MP4",
-            "320x180",
-            "1",
-            &[("title", "Loud"), ("actors", "Sam"), ("category", "Adult")],
-        );
+        let shouty = fixture(&dir, "loud.mp4", "SHOUTY.MP4");
         assert!(target(&shouty)
             .unwrap()
             .to_string_lossy()
             .ends_with(" H].mp4"));
 
         // Untagged and unfetched: nothing to name it after.
-        let bare = make("bare.mp4", "320x180", "1", &[]);
+        let bare = fixture(&dir, "bare.mp4", "bare.mp4");
         assert!(target(&bare)
             .unwrap_err()
             .to_string()

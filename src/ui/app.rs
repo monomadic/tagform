@@ -3501,29 +3501,9 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("tagform-app-tests-{}-siblings", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let one_path = dir.join("a.mp4");
-        let two_path = dir.join("b.mov");
+        let one_path = crate::tags::fixtures::fixture(&dir, "one.mp4", "a.mp4");
+        crate::tags::fixtures::fixture(&dir, "two.mov", "b.mov");
         let junk_path = dir.join("notes.txt");
-        for (path, args) in [
-            (&one_path, ["-metadata", "title=One"]),
-            (&two_path, ["-metadata", "title=Two"]),
-        ] {
-            let out = std::process::Command::new("ffmpeg")
-                .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
-                .args(["-f", "lavfi", "-i", "testsrc=d=1:s=160x120"])
-                .args(["-f", "lavfi", "-i", "sine=d=1"])
-                .args(["-c:v", "libx264", "-c:a", "aac"])
-                .args(args)
-                .arg("--")
-                .arg(path)
-                .output()
-                .expect("ffmpeg must be on PATH to run this test");
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
         std::fs::write(&junk_path, b"not a video").unwrap();
 
         let f = crate::tags::probe::probe(&one_path).unwrap();
